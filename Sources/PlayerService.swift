@@ -1,0 +1,176 @@
+import Foundation
+import AVFoundation
+import MediaPlayer
+
+@MainActor
+final class PlayerService: ObservableObject {
+    @Published private(set) var queue: [Track] = []
+    @Published private(set) var index: Int?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var currentTime: Double = 0
+    @Published private(set) var duration: Double = 0
+
+    private let player = AVPlayer()
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+
+    var current: Track? {
+        guard let i = index, queue.indices.contains(i) else { return nil }
+        return queue[i]
+    }
+
+    init() {
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            let seconds = time.seconds
+            Task { @MainActor in self?.tick(seconds) }
+        }
+        setupRemoteCommands()
+    }
+
+    // MARK: - Control
+
+    func play(_ track: Track, in list: [Track]) {
+        queue = list
+        index = list.firstIndex(of: track) ?? 0
+        startCurrent()
+    }
+
+    func toggle() {
+        guard current != nil else { return }
+        if isPlaying { pause() } else { resume() }
+    }
+
+    func resume() {
+        guard current != nil else { return }
+        activateSession()
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+    }
+
+    func next() {
+        guard let i = index, !queue.isEmpty else { return }
+        index = (i + 1) % queue.count
+        startCurrent()
+    }
+
+    func previous() {
+        guard let i = index, !queue.isEmpty else { return }
+        if currentTime > 3 {
+            seek(to: 0)
+        } else {
+            index = (i - 1 + queue.count) % queue.count
+            startCurrent()
+        }
+    }
+
+    func seek(to seconds: Double) {
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        currentTime = seconds
+        updateNowPlaying()
+    }
+
+    func stopIfPlaying(_ track: Track) {
+        guard current?.id == track.id else { return }
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        queue.removeAll { $0.id == track.id }
+        index = nil
+        isPlaying = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    // MARK: - Interno
+
+    private func startCurrent() {
+        guard let track = current else { return }
+        activateSession()
+
+        let item = AVPlayerItem(url: track.url)
+        player.replaceCurrentItem(with: item)
+
+        if let old = endObserver { NotificationCenter.default.removeObserver(old) }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.next() }
+        }
+
+        currentTime = 0
+        duration = track.duration
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
+
+        // Si la pista no traía duración, la leemos del archivo.
+        Task {
+            if let d = try? await item.asset.load(.duration), d.seconds.isFinite, d.seconds > 0 {
+                self.duration = d.seconds
+                self.updateNowPlaying()
+            }
+        }
+    }
+
+    private func tick(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        currentTime = seconds
+    }
+
+    private func activateSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default)
+        try? session.setActive(true)
+    }
+
+    private func updateNowPlaying() {
+        guard let track = current else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+        ]
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func setupRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+
+        c.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.resume() }
+            return .success
+        }
+        c.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.toggle() }
+            return .success
+        }
+        c.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.next() }
+            return .success
+        }
+        c.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.previous() }
+            return .success
+        }
+        c.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let position = e.positionTime
+            Task { @MainActor in self?.seek(to: position) }
+            return .success
+        }
+    }
+}
