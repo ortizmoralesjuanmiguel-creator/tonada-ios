@@ -19,17 +19,7 @@ jobs:
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
-        run: |
-          xcodebuild \
-            -project Tonada.xcodeproj \
-            -scheme Tonada \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination ‘generic/platform=iOS’ \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=“” \
-            TG_API_ID=“$TG_API_ID” TG_API_HASH=“$TG_API_HASH” \
-            build
+run: xcodebuild -project Tonada.xcodeproj -scheme Tonada -configuration Release -sdk iphoneos -destination generic/platform=iOS -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= TG_API_ID=$TG_API_ID TG_API_HASH=$TG_API_HASH build
 
       - name: Package IPA
         run: |
