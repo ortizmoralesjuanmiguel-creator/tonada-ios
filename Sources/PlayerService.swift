@@ -23,11 +23,17 @@ final class PlayerService: ObservableObject {
     private var isSeeking = false
     private var artwork: MPMediaItemArtwork?
     private var artworkTrackID: UUID?
+    private var animatedInfo: [String: Any] = [:]
     private var coverObserver: NSObjectProtocol?
 
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
         return queue[i]
+    }
+
+    var nextTrack: Track? {
+        guard let i = index, queue.count > 1 else { return nil }
+        return queue[(i + 1) % queue.count]
     }
 
     init() {
@@ -157,6 +163,12 @@ final class PlayerService: ObservableObject {
               current?.id == track.id else { return }
         artwork = makeArtwork(img)
         artworkTrackID = track.id
+        animatedInfo = [:]
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            animatedInfo = makeAnimatedInfo(for: track, cover: img)
+        }
+        #endif
         updateNowPlaying()
     }
 
@@ -181,6 +193,9 @@ final class PlayerService: ObservableObject {
         ]
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         if artworkTrackID == track.id, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
+        if artworkTrackID == track.id {
+            for (key, value) in animatedInfo { info[key] = value }
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 

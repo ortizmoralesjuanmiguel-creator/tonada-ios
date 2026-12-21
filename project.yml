@@ -18,7 +18,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: SpotyFast
+        CFBundleDisplayName: JYVEN
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIAppFonts:
@@ -27,7 +27,7 @@ targets:
           - Inter24pt-SemiBold.ttf
           - Inter24pt-Bold.ttf
           - Inter24pt-ExtraBold.ttf
-        NSAppleMusicUsageDescription: SpotyFast necesita leer tus playlists de Apple Music para importarlas.
+        NSAppleMusicUsageDescription: JYVEN necesita leer tus playlists de Apple Music para importarlas.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -37,7 +37,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.tonada
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "1.9"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -222,6 +222,7 @@ struct BotButton: Identifiable, Equatable {
     let id = UUID()
     let text: String
     let callbackData: Data?  // nil si es un botón que no soportamos (por ejemplo, un enlace)
+    var inlineQuery: String? = nil   // botones que lanzan una búsqueda en línea del bot
 }
 
 struct BotMessage: Identifiable, Equatable {
@@ -284,6 +285,9 @@ struct BotMessage: Identifiable, Equatable {
             row.map { b -> BotButton in
                 if case .inlineKeyboardButtonTypeCallback(let c) = b.type {
                     return BotButton(text: b.text, callbackData: c.data)
+                }
+                if case .inlineKeyboardButtonTypeSwitchInline(let s) = b.type {
+                    return BotButton(text: b.text, callbackData: nil, inlineQuery: s.query)
                 }
                 return BotButton(text: b.text, callbackData: nil)
             }

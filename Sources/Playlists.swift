@@ -167,7 +167,7 @@ struct PlaylistsScreen: View {
                         .padding(.horizontal, 18).frame(height: 54)
                         .background(accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
 
                     if store.playlists.isEmpty {
                         Text("Todavía no tienes playlists. Impórtalas desde Apple Music.")
@@ -194,7 +194,7 @@ struct PlaylistsScreen: View {
                                     .foregroundStyle(Palette.secondaryText)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle())
                     }
                     BottomSpacer()
                 }
@@ -239,7 +239,7 @@ struct PlaylistDetailScreen: View {
                                 .frame(maxWidth: .infinity).frame(height: 50)
                                 .background(accent, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressScaleStyle())
                         }
 
                         ForEach(list) { t in
@@ -271,7 +271,7 @@ struct PlaylistDetailScreen: View {
                                             .foregroundStyle(Palette.secondaryText)
                                     }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressScaleStyle())
                             }
                         }
 
@@ -322,7 +322,7 @@ struct AppleMusicImportSheet: View {
                 case .idle:
                     ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 40)
                 case .denied:
-                    Text("No tengo permiso para leer tu música. Ve a Ajustes del iPhone → SpotyFast y activa «Contenido multimedia y Apple Music».")
+                    Text("No tengo permiso para leer tu música. Ve a Ajustes del iPhone → JYVEN y activa «Contenido multimedia y Apple Music».")
                         .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                         .lineSpacing(4)
                 case .importing:
@@ -369,7 +369,7 @@ struct AppleMusicImportSheet: View {
                                     .padding(.horizontal, 16).frame(height: 66)
                                     .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressScaleStyle())
                             }
                         }
                     }

@@ -6,6 +6,8 @@ struct TonadaApp: App {
     @StateObject private var library = LibraryStore()
     @StateObject private var player = PlayerService()
     @StateObject private var playlists = PlaylistStore()
+    @StateObject private var lyrics = LyricsStore()
+    @StateObject private var searchModel = SearchModel()
     @StateObject private var providers = ProviderStore(
         activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
@@ -16,6 +18,8 @@ struct TonadaApp: App {
                 .environmentObject(library)
                 .environmentObject(player)
                 .environmentObject(playlists)
+                .environmentObject(lyrics)
+                .environmentObject(searchModel)
                 .environmentObject(providers)
                 .tint(accent)
                 .preferredColorScheme(.dark)

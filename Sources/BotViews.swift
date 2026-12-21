@@ -62,7 +62,7 @@ struct PrimaryButton: View {
                 .frame(height: 58)
                 .background(accent.opacity(enabled ? 1 : 0.4), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleStyle())
         .disabled(!enabled)
     }
 }
@@ -129,90 +129,6 @@ struct LoginView: View {
 
 // MARK: - Buscar con el bot
 
-struct SearchView: View {
-    @EnvironmentObject var telegram: TelegramService
-    @State private var query = ""
-
-    private var hasBot: Bool {
-        !ProviderStore.clean(telegram.botUsername).isEmpty
-    }
-
-    /// Solo se muestra la conversación desde tu última búsqueda, como una página de resultados.
-    private var thread: [BotMessage] {
-        guard let i = telegram.messages.lastIndex(where: { $0.isOutgoing }) else { return [] }
-        return Array(telegram.messages[i...])
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                ScreenTitle(text: "Buscar").padding(.top, 14)
-
-                FieldBox {
-                    HStack(spacing: 10) {
-                        TextField("", text: $query,
-                                  prompt: Text("Canción, artista o /start…").foregroundColor(Palette.secondaryText))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.search)
-                            .onSubmit(sendQuery)
-                        if !query.isEmpty {
-                            Button(action: sendQuery) {
-                                Image(systemName: "arrow.up.circle.fill")
-                                    .font(.system(size: 30))
-                                    .foregroundStyle(accent)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                NavigationLink {
-                    ProvidersView()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "cloud")
-                        Text(hasBot ? "@" + ProviderStore.clean(telegram.botUsername) : "Elegir proveedor")
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold))
-                    }
-                    .font(.inter(16, .semibold)).tracking(-0.3)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18).frame(height: 46)
-                    .background(Palette.field, in: Capsule())
-                }
-                .buttonStyle(.plain)
-
-                if !hasBot {
-                    HintCard(
-                        title: "Elige un proveedor",
-                        text: "Añade el usuario del bot de Telegram con el que quieres buscar música. Antes, ábrelo una vez en Telegram y pulsa Start si hace falta."
-                    )
-                } else if thread.isEmpty {
-                    HintCard(
-                        title: "Encuentra tu música",
-                        text: "Escribe el nombre de una canción o artista. Las respuestas de tu bot aparecerán aquí y podrás reproducirlas o guardarlas en tu biblioteca."
-                    )
-                } else {
-                    ForEach(thread) { msg in
-                        MessageCard(message: msg)
-                    }
-                }
-
-                BottomSpacer()
-            }
-            .padding(.horizontal, 24)
-        }
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    private func sendQuery() {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
-        telegram.send(q)
-    }
-}
-
 struct HintCard: View {
     let title: String
     let text: String
@@ -234,6 +150,7 @@ struct HintCard: View {
 
 struct MessageCard: View {
     @EnvironmentObject var telegram: TelegramService
+    @EnvironmentObject var model: SearchModel
     let message: BotMessage
 
     var body: some View {
@@ -260,7 +177,11 @@ struct MessageCard: View {
                     HStack(spacing: 8) {
                         ForEach(row) { button in
                             Button {
-                                telegram.press(button, in: message)
+                                if let q = button.inlineQuery {
+                                    Task { await model.runInline(q, telegram: telegram) }
+                                } else {
+                                    telegram.press(button, in: message)
+                                }
                             } label: {
                                 Text(button.text)
                                     .font(.inter(15, .semibold))
@@ -273,9 +194,9 @@ struct MessageCard: View {
                                     .padding(.horizontal, 8)
                                     .background(Palette.chip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
-                            .buttonStyle(.plain)
-                            .disabled(button.callbackData == nil)
-                            .opacity(button.callbackData == nil ? 0.45 : 1)
+                            .buttonStyle(PressScaleStyle())
+                            .disabled(button.callbackData == nil && button.inlineQuery == nil)
+                            .opacity(button.callbackData == nil && button.inlineQuery == nil ? 0.45 : 1)
                         }
                     }
                 }
@@ -325,7 +246,7 @@ struct AudioCard: View {
                     .frame(width: 46, height: 46)
                     .background(Color.white, in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
             .disabled(busy)
 
             Button { fetch(play: false) } label: {
@@ -341,7 +262,7 @@ struct AudioCard: View {
                 .frame(width: 46, height: 46)
                 .background(Palette.chip, in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
             .disabled(busy || saved)
         }
     }
@@ -422,7 +343,7 @@ struct ProvidersView: View {
                                 .frame(width: 58, height: 58)
                                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressScaleStyle())
                     }
 
                     Text("Antes de usar un bot nuevo, ábrelo una vez en Telegram y pulsa Start si hace falta.")
@@ -462,7 +383,7 @@ struct ProvidersView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
 
             Button {
                 providers.remove(name)
@@ -473,7 +394,7 @@ struct ProvidersView: View {
                     .foregroundStyle(Palette.secondaryText)
                     .frame(width: 40, height: 40)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressScaleStyle())
         }
         .padding(.horizontal, 14).padding(.vertical, 14)
         .background(isActive ? Color.white.opacity(0.12) : Palette.field,

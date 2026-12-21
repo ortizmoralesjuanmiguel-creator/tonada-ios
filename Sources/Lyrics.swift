@@ -28,7 +28,7 @@ final class LyricsStore: ObservableObject {
         plain = nil
         notFound = false
         loading = true
-        defer { loading = false }
+        defer { if loadedFor == track.id { loading = false } }
 
         let file = Storage.lyricsDir.appendingPathComponent(track.id.uuidString + ".json")
         if let data = try? Data(contentsOf: file),
@@ -46,6 +46,15 @@ final class LyricsStore: ObservableObject {
             try? data.write(to: file, options: .atomic)
         }
         apply(found)
+    }
+
+    /// Descarga y guarda la letra sin tocar lo que se está mostrando.
+    func prefetch(_ track: Track) async {
+        let file = Storage.lyricsDir.appendingPathComponent(track.id.uuidString + ".json")
+        if FileManager.default.fileExists(atPath: file.path) { return }
+        if let found = await Self.fetch(track), let data = try? JSONEncoder().encode(found) {
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     private func apply(_ stored: StoredLyrics) {
@@ -103,7 +112,7 @@ final class LyricsStore: ObservableObject {
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        request.setValue("SpotyFast/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("JYVEN/1.9", forHTTPHeaderField: "User-Agent")
 
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let results = try? JSONDecoder().decode([Item].self, from: data),

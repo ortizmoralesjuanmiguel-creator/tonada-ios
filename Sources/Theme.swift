@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import UIKit
+import ImageIO
 
 // MARK: - Paleta
 
@@ -64,41 +65,75 @@ extension Notification.Name {
     static let coverUpdated = Notification.Name("coverUpdated")
 }
 
-@MainActor
-final class ArtworkCache {
+/// Deja pasar solo unas pocas tareas a la vez (para no saturar la red con búsquedas de portadas).
+actor WorkGate {
+    private var free: Int
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    init(_ n: Int) { free = n }
+    func enter() async {
+        if free > 0 { free -= 1 } else { await withCheckedContinuation { waiters.append($0) } }
+    }
+    func leave() {
+        if waiters.isEmpty { free += 1 } else { waiters.removeFirst().resume() }
+    }
+}
+
+/// Carga y guarda carátulas. Todo el trabajo pesado se hace fuera del hilo principal.
+final class ArtworkCache: @unchecked Sendable {
     static let shared = ArtworkCache()
+
     private let cache = NSCache<NSString, UIImage>()
-    private var failedOnline = Set<String>()
+    private let lock = NSLock()
+    private var failedOnline: Set<String>
+    private let gate = WorkGate(2)
 
-    /// Orden: carátula incrustada en el archivo, imagen guardada, y por último búsqueda en internet.
-    func image(for track: Track) async -> UIImage? {
-        let key = track.id.uuidString
+    init() {
+        failedOnline = Set(UserDefaults.standard.stringArray(forKey: "coverFailed") ?? [])
+        cache.countLimit = 400
+    }
+
+    private func isFailed(_ key: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return failedOnline.contains(key)
+    }
+
+    private func setFailed(_ key: String, _ value: Bool) {
+        lock.lock()
+        if value { failedOnline.insert(key) } else { failedOnline.remove(key) }
+        let list = Array(failedOnline)
+        lock.unlock()
+        UserDefaults.standard.set(list, forKey: "coverFailed")
+    }
+
+    /// Orden: carátula incrustada en el archivo, imagen guardada y, por último, búsqueda en internet.
+    /// `size` es el tamaño en puntos donde se va a mostrar (las listas usan imágenes pequeñas).
+    func image(for track: Track, size: CGFloat = 400) async -> UIImage? {
+        let maxPixel = size <= 110 ? 240 : 900
+        let key = "\(track.id.uuidString)-\(maxPixel)"
         if let hit = cache.object(forKey: key as NSString) { return hit }
+        let baseKey = track.id.uuidString
 
-        if let img = await embedded(for: track) { return store(img, key: key) }
+        if let img = await embedded(for: track, maxPixel: maxPixel) { return store(img, key: key) }
 
-        if let data = try? Data(contentsOf: track.coverURL), let img = UIImage(data: data) {
-            // Las miniaturas de Telegram son pequeñas: intenta mejorarlas con una portada más grande.
-            if img.size.width < 320, !failedOnline.contains(key),
-               let better = await Self.onlineCover(for: track), let bigger = UIImage(data: better) {
-                try? better.write(to: track.coverURL, options: .atomic)
+        if let img = Self.readFile(track.coverURL, maxPixel: maxPixel) {
+            // Las miniaturas de Telegram son pequeñas: se intenta mejorarlas con una portada más grande.
+            if img.size.width < 120, !isFailed(baseKey), let data = await onlineCover(for: track),
+               let bigger = Self.downsample(data, maxPixel: maxPixel) {
+                try? data.write(to: track.coverURL, options: .atomic)
                 return store(bigger, key: key)
             }
-            failedOnline.insert(key)
             return store(img, key: key)
         }
 
-        if !failedOnline.contains(key), let data = await Self.onlineCover(for: track),
-           let img = UIImage(data: data) {
-            try? data.write(to: track.coverURL, options: .atomic)
-            return store(img, key: key)
+        if !isFailed(baseKey) {
+            if let data = await onlineCover(for: track), let img = Self.downsample(data, maxPixel: maxPixel) {
+                try? data.write(to: track.coverURL, options: .atomic)
+                return store(img, key: key)
+            }
+            // Mientras buscábamos, otra tarea pudo guardar la carátula (por ejemplo, la de Telegram).
+            if let img = Self.readFile(track.coverURL, maxPixel: maxPixel) { return store(img, key: key) }
+            if !Task.isCancelled { setFailed(baseKey, true) }
         }
-        // Mientras buscábamos, otra tarea pudo guardar la carátula (por ejemplo, la de Telegram).
-        if let hit = cache.object(forKey: key as NSString) { return hit }
-        if let data = try? Data(contentsOf: track.coverURL), let img = UIImage(data: data) {
-            return store(img, key: key)
-        }
-        failedOnline.insert(key)
         return nil
     }
 
@@ -106,28 +141,49 @@ final class ArtworkCache {
     func saveCover(from url: URL, for track: Track) {
         guard let data = try? Data(contentsOf: url), UIImage(data: data) != nil else { return }
         try? data.write(to: track.coverURL, options: .atomic)
-        cache.removeObject(forKey: track.id.uuidString as NSString)
-        failedOnline.remove(track.id.uuidString)
-        NotificationCenter.default.post(name: .coverUpdated, object: nil)
+        for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
+        setFailed(track.id.uuidString, false)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
+        }
     }
 
     private func store(_ img: UIImage, key: String) -> UIImage {
-        let small = img.preparingThumbnail(of: CGSize(width: 800, height: 800)) ?? img
-        cache.setObject(small, forKey: key as NSString)
-        return small
+        cache.setObject(img, forKey: key as NSString)
+        return img
     }
 
-    private func embedded(for track: Track) async -> UIImage? {
+    // MARK: Lectura de imágenes (sin bloquear la pantalla)
+
+    private static func readFile(_ url: URL, maxPixel: Int) -> UIImage? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return downsample(data, maxPixel: maxPixel)
+    }
+
+    static func downsample(_ data: Data, maxPixel: Int) -> UIImage? {
+        let srcOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, srcOptions) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    private func embedded(for track: Track, maxPixel: Int) async -> UIImage? {
         let asset = AVURLAsset(url: track.url)
         guard let items = try? await asset.load(.commonMetadata),
               let item = AVMetadataItem.metadataItems(
                 from: items, filteredByIdentifier: .commonIdentifierArtwork).first,
               let data = try? await item.load(.dataValue) else { return nil }
-        return UIImage(data: data)
+        return Self.downsample(data, maxPixel: maxPixel)
     }
 
     /// Busca la portada en el catálogo público de iTunes cuando el archivo no trae ninguna.
-    private static func onlineCover(for track: Track) async -> Data? {
+    private func onlineCover(for track: Track) async -> Data? {
         let term = [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " ")
         guard !term.isEmpty else { return nil }
         var comps = URLComponents(string: "https://itunes.apple.com/search")
@@ -138,16 +194,24 @@ final class ArtworkCache {
         ]
         guard let url = comps?.url else { return nil }
 
+        await gate.enter()
+        defer { Task { await gate.leave() } }
+        if Task.isCancelled { return nil }
+
         struct Reply: Decodable {
             struct Item: Decodable { let artworkUrl100: String? }
             let results: [Item]
         }
-        guard let (data, _) = try? await URLSession.shared.data(from: url),
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
               let reply = try? JSONDecoder().decode(Reply.self, from: data),
               let small = reply.results.first?.artworkUrl100 else { return nil }
         let big = small.replacingOccurrences(of: "100x100", with: "600x600")
-        guard let imageURL = URL(string: big),
-              let (img, _) = try? await URLSession.shared.data(from: imageURL) else { return nil }
+        guard let imageURL = URL(string: big) else { return nil }
+        var imgRequest = URLRequest(url: imageURL)
+        imgRequest.timeoutInterval = 10
+        guard let (img, _) = try? await URLSession.shared.data(for: imgRequest) else { return nil }
         return img
     }
 }
@@ -193,16 +257,19 @@ struct ArtworkView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: track?.id) {
-            image = nil
-            if let track, let found = await ArtworkCache.shared.image(for: track) {
+            guard let track else { image = nil; return }
+            if let found = await ArtworkCache.shared.image(for: track, size: size) {
                 image = found
+            } else {
+                image = nil
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
-            guard let track else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { note in
+            // Solo se actualiza la carátula que cambió.
+            guard let track, (note.object as? String) == track.id.uuidString else { return }
             Task {
                 // Solo se reemplaza si hay imagen: una búsqueda antigua que termina tarde no debe borrarla.
-                if let found = await ArtworkCache.shared.image(for: track) { image = found }
+                if let found = await ArtworkCache.shared.image(for: track, size: size) { image = found }
             }
         }
     }
@@ -243,7 +310,7 @@ struct RoundIconButton: View {
                 .frame(width: size, height: size)
                 .background(Palette.chip, in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleStyle())
     }
 }
 
@@ -273,7 +340,7 @@ struct ChipBar<T: Hashable>: View {
                     Button { selection = item.0 } label: {
                         Chip(text: item.1, selected: selection == item.0)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleStyle())
                 }
             }
             .padding(5)
@@ -317,6 +384,77 @@ extension UIImage {
         return UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255,
                        blue: CGFloat(px[2]) / 255, alpha: 1)
     }
+}
+
+extension UIImage {
+    /// Color de fondo para el reproductor: el color más vistoso de la carátula.
+    /// Si la carátula es negra o gris, devuelve un negro o gris parecido.
+    func coverTint() -> UIColor? {
+        guard let cg = cgImage else { return nil }
+        let n = 28
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        let drawn: Bool = px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(
+                data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+            return true
+        }
+        guard drawn else { return nil }
+
+        var binW = [CGFloat](repeating: 0, count: 12)
+        var binR = [CGFloat](repeating: 0, count: 12)
+        var binG = [CGFloat](repeating: 0, count: 12)
+        var binB = [CGFloat](repeating: 0, count: 12)
+        var sumS: CGFloat = 0, sumV: CGFloat = 0
+        var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0
+        let count = CGFloat(n * n)
+
+        for i in 0..<(n * n) {
+            let r = CGFloat(px[i * 4]) / 255
+            let g = CGFloat(px[i * 4 + 1]) / 255
+            let b = CGFloat(px[i * 4 + 2]) / 255
+            var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 0
+            UIColor(red: r, green: g, blue: b, alpha: 1).getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+            sumS += s; sumV += v
+            tr += r; tg += g; tb += b
+            let w = s * s * v + 0.0001
+            let bin = min(11, Int(h * 12))
+            binW[bin] += w; binR[bin] += r * w; binG[bin] += g * w; binB[bin] += b * w
+        }
+
+        let avgS = sumS / count
+        let avgV = sumV / count
+
+        // Carátula casi sin color: negro, gris o blanco.
+        if avgS < 0.14 {
+            let level = min(0.5, avgV * 0.85)
+            return UIColor(white: level, alpha: 1)
+        }
+
+        guard let best = binW.indices.max(by: { binW[$0] < binW[$1] }), binW[best] > 0.01 else {
+            return UIColor(red: tr / count, green: tg / count, blue: tb / count, alpha: 1)
+        }
+        let dom = UIColor(red: binR[best] / binW[best], green: binG[best] / binW[best],
+                          blue: binB[best] / binW[best], alpha: 1)
+        var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 0
+        dom.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+
+        // Más intenso: saturación alta; el brillo sigue a la carátula (oscura = fondo oscuro).
+        let sat = min(1, max(s, 0.45) * 1.2)
+        let bright = min(0.9, max(0.2, avgV * 0.45 + v * 0.55))
+        return UIColor(hue: h, saturation: sat, brightness: bright, alpha: 1)
+    }
+}
+
+/// Color de respaldo para canciones sin carátula (siempre el mismo para la misma canción).
+func fallbackTint(for track: Track) -> Color {
+    var hash = 0
+    for u in (track.title + track.artist).unicodeScalars { hash = (hash &* 31 &+ Int(u.value)) % 360 }
+    return Color(UIColor(hue: CGFloat(hash) / 360, saturation: 0.65, brightness: 0.55, alpha: 1))
 }
 
 // MARK: - Icono animado play / pausa
@@ -383,9 +521,12 @@ struct PlayPauseIcon: View {
 
 /// Efecto de "hundirse" al pulsar un botón.
 struct PressScaleStyle: ButtonStyle {
+    var scale: CGFloat = 0.9
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.86 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.62), value: configuration.isPressed)
     }
 }

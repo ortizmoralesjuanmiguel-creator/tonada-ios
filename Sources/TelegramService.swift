@@ -1,5 +1,6 @@
 import Foundation
 import TDLibKit
+import UIKit
 
 @MainActor
 final class TelegramService: ObservableObject {
@@ -22,6 +23,9 @@ final class TelegramService: ObservableObject {
     private var manager: TDLibClientManager?
     private var client: TDLibClient?
     private var botChatId: Int64?
+    private var botUserId: Int64?
+    private var sentResults: [Int64: BotMessage] = [:]
+    private var sendWaiters: [Int64: CheckedContinuation<BotMessage?, Never>] = [:]
 
     init() {
         botUsername = UserDefaults.standard.string(forKey: "botUsername") ?? ""
@@ -72,8 +76,14 @@ final class TelegramService: ObservableObject {
 
         case .updateMessageSendSucceeded(let u):
             guard u.message.chatId == botChatId else { return }
+            let made = BotMessage.make(from: u.message)
             if let i = messages.firstIndex(where: { $0.id == u.oldMessageId }) {
-                messages[i] = BotMessage.make(from: u.message)
+                messages[i] = made
+            }
+            if let waiter = sendWaiters.removeValue(forKey: u.oldMessageId) {
+                waiter.resume(returning: made)
+            } else {
+                sentResults[u.oldMessageId] = made
             }
 
         case .updateMessageContent(let u):
@@ -175,6 +185,7 @@ final class TelegramService: ObservableObject {
     func logOut() {
         messages = []
         botChatId = nil
+        botUserId = nil
         run { client in
             _ = try await client.logOut()
         }
@@ -199,6 +210,7 @@ final class TelegramService: ObservableObject {
         do {
             let chat = try await client.searchPublicChat(username: name)
             botChatId = chat.id
+            if case .chatTypePrivate(let p) = chat.type { botUserId = p.userId } else { botUserId = chat.id }
             _ = try await client.openChat(chatId: chat.id)
             let history = try await client.getChatHistory(
                 chatId: chat.id, fromMessageId: 0, limit: 30, offset: 0, onlyLocal: false
@@ -238,6 +250,130 @@ final class TelegramService: ObservableObject {
             )
         }
     }
+
+    // MARK: - Búsqueda en línea (la que usan los botones "Buscar por…")
+
+    struct InlineItem: Identifiable, Hashable {
+        let id: String            // identificador del resultado
+        let queryId: Int64
+        let title: String
+        let subtitle: String
+        let duration: Double
+        let thumbFileId: Int?
+        let isAudio: Bool
+    }
+
+    struct InlinePage {
+        var items: [InlineItem]
+        var nextOffset: String
+    }
+
+    /// Envía el texto al bot y espera su respuesta con los botones de búsqueda.
+    /// Devuelve el texto de cada botón con su consulta en línea.
+    func startSearch(_ text: String) async -> [(title: String, query: String)] {
+        guard let client, let chatId = botChatId else {
+            errorText = AppError.noBot.localizedDescription
+            return []
+        }
+        let startIndex = messages.count
+        do {
+            let content = InputMessageContent.inputMessageText(
+                InputMessageText(clearDraft: true, linkPreviewOptions: nil,
+                                 text: FormattedText(entities: [], text: text))
+            )
+            _ = try await client.sendMessage(
+                chatId: chatId, inputMessageContent: content,
+                options: nil, replyMarkup: nil, replyTo: nil, topicId: nil
+            )
+        } catch {
+            errorText = Self.describe(error)
+            return []
+        }
+        for _ in 0..<60 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if messages.count > startIndex {
+                for m in messages[startIndex...] where !m.isOutgoing {
+                    let found = m.buttons.flatMap { $0 }.compactMap { b -> (title: String, query: String)? in
+                        guard let q = b.inlineQuery else { return nil }
+                        return (b.text, q)
+                    }
+                    if !found.isEmpty { return found }
+                }
+            }
+        }
+        return []
+    }
+
+    func inlineResults(query: String, offset: String) async -> InlinePage? {
+        guard let client, let chatId = botChatId, let userId = botUserId else { return nil }
+        do {
+            let r = try await client.getInlineQueryResults(
+                botUserId: userId, chatId: chatId, offset: offset, query: query, userLocation: nil
+            )
+            let qid = r.inlineQueryId.rawValue
+            let items: [InlineItem] = r.results.compactMap { res in
+                switch res {
+                case .inlineQueryResultAudio(let a):
+                    let name = (a.audio.fileName as NSString).deletingPathExtension
+                    return InlineItem(
+                        id: a.id, queryId: qid,
+                        title: a.audio.title.isEmpty ? (name.isEmpty ? "Sin título" : name) : a.audio.title,
+                        subtitle: a.audio.performer, duration: Double(a.audio.duration),
+                        thumbFileId: a.audio.albumCoverThumbnail?.file.id, isAudio: true)
+                case .inlineQueryResultArticle(let a):
+                    return InlineItem(id: a.id, queryId: qid, title: a.title, subtitle: a.description,
+                                      duration: 0, thumbFileId: a.thumbnail?.file.id, isAudio: false)
+                case .inlineQueryResultDocument(let d):
+                    return InlineItem(id: d.id, queryId: qid, title: d.title, subtitle: d.description,
+                                      duration: 0, thumbFileId: d.document.thumbnail?.file.id, isAudio: false)
+                default:
+                    return nil
+                }
+            }
+            return InlinePage(items: items, nextOffset: r.nextOffset)
+        } catch {
+            errorText = Self.describe(error)
+            return nil
+        }
+    }
+
+    /// Envía el resultado elegido al chat del bot y devuelve el mensaje ya enviado.
+    func sendInline(_ item: InlineItem) async -> BotMessage? {
+        guard let client, let chatId = botChatId else { return nil }
+        do {
+            let sent = try await client.sendInlineQueryResultMessage(
+                chatId: chatId, hideViaBot: false, options: nil,
+                queryId: TdInt64(item.queryId), replyTo: nil, resultId: item.id, topicId: nil
+            )
+            if let done = sentResults.removeValue(forKey: sent.id) { return done }
+            let id = sent.id
+            Task {
+                try? await Task.sleep(nanoseconds: 40_000_000_000)
+                if let w = self.sendWaiters.removeValue(forKey: id) { w.resume(returning: nil) }
+            }
+            return await withCheckedContinuation { (c: CheckedContinuation<BotMessage?, Never>) in
+                sendWaiters[id] = c
+            }
+        } catch {
+            errorText = Self.describe(error)
+            return nil
+        }
+    }
+
+    /// Miniatura pequeña de un resultado.
+    func thumbnail(fileId: Int) async -> UIImage? {
+        if let hit = thumbCache.object(forKey: NSNumber(value: fileId)) { return hit }
+        guard let client else { return nil }
+        guard let file = try? await client.downloadFile(
+            fileId: fileId, limit: 0, offset: 0, priority: 8, synchronous: true
+        ), file.local.isDownloadingCompleted, !file.local.path.isEmpty,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: file.local.path)),
+              let img = ArtworkCache.downsample(data, maxPixel: 240) else { return nil }
+        thumbCache.setObject(img, forKey: NSNumber(value: fileId))
+        return img
+    }
+
+    private let thumbCache = NSCache<NSNumber, UIImage>()
 
     // MARK: - Descargas
 
