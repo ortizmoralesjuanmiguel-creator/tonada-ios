@@ -255,6 +255,15 @@ final class TelegramService: ObservableObject {
         return URL(fileURLWithPath: file.local.path)
     }
 
+    /// Descarga la miniatura de la carátula que Telegram adjunta al audio (si existe).
+    func downloadCover(_ audio: BotAudio) async -> URL? {
+        guard let client, let id = audio.coverFileId else { return nil }
+        guard let file = try? await client.downloadFile(
+            fileId: id, limit: 0, offset: 0, priority: 16, synchronous: true
+        ), file.local.isDownloadingCompleted, !file.local.path.isEmpty else { return nil }
+        return URL(fileURLWithPath: file.local.path)
+    }
+
     /// Borra la copia temporal de TDLib para no ocupar el doble de espacio.
     func discardCache(_ audio: BotAudio) {
         let id = audio.fileId

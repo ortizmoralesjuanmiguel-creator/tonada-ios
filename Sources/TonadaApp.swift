@@ -1,12 +1,12 @@
 import SwiftUI
 
-let accent = Color(red: 1.0, green: 0.80, blue: 0.20)
-
 @main
 struct TonadaApp: App {
     @StateObject private var telegram = TelegramService()
     @StateObject private var library = LibraryStore()
     @StateObject private var player = PlayerService()
+    @StateObject private var providers = ProviderStore(
+        activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +14,7 @@ struct TonadaApp: App {
                 .environmentObject(telegram)
                 .environmentObject(library)
                 .environmentObject(player)
+                .environmentObject(providers)
                 .tint(accent)
                 .preferredColorScheme(.dark)
                 .task { telegram.start() }

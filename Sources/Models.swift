@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import TDLibKit
 
 // MARK: - Almacenamiento
@@ -13,6 +14,18 @@ enum Storage {
     }()
 
     static let libraryFile = docs.appendingPathComponent("library.json")
+
+    static let coversDir: URL = {
+        let url = docs.appendingPathComponent("Covers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    static let lyricsDir: URL = {
+        let url = docs.appendingPathComponent("Lyrics", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
 }
 
 // MARK: - Biblioteca
@@ -25,8 +38,16 @@ struct Track: Identifiable, Codable, Equatable {
     var duration: Double
     var sourceKey: String?
     var addedAt = Date()
+    var favorite: Bool?
 
     var url: URL { Storage.musicDir.appendingPathComponent(fileName) }
+    var coverURL: URL { Storage.coversDir.appendingPathComponent(id.uuidString + ".jpg") }
+    var isFavorite: Bool { favorite ?? false }
+    var isImported: Bool { sourceKey == nil }
+    var format: String {
+        let ext = (fileName as NSString).pathExtension.uppercased()
+        return ext.isEmpty ? "AUDIO" : ext
+    }
 }
 
 @MainActor
@@ -79,8 +100,69 @@ final class LibraryStore: ObservableObject {
         return track
     }
 
+    func toggleFavorite(_ track: Track) {
+        guard let i = tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        tracks[i].favorite = !tracks[i].isFavorite
+        save()
+    }
+
+    /// Copia canciones de tu iPhone (app Archivos) a la biblioteca. Devuelve cuántas se añadieron.
+    @discardableResult
+    func importLocal(_ urls: [URL]) async -> Int {
+        var added = 0
+        for source in urls {
+            let scoped = source.startAccessingSecurityScopedResource()
+            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+
+            let ext = source.pathExtension.isEmpty ? "mp3" : source.pathExtension.lowercased()
+            let base = Self.safeName(source.deletingPathExtension().lastPathComponent)
+            var name = "\(base).\(ext)"
+            var n = 1
+            while FileManager.default.fileExists(atPath: Storage.musicDir.appendingPathComponent(name).path) {
+                n += 1
+                name = "\(base) \(n).\(ext)"
+            }
+            let dest = Storage.musicDir.appendingPathComponent(name)
+            do {
+                try FileManager.default.copyItem(at: source, to: dest)
+            } catch {
+                continue
+            }
+
+            let asset = AVURLAsset(url: dest)
+            let items = (try? await asset.load(.commonMetadata)) ?? []
+            let title = await Self.text(.commonIdentifierTitle, in: items) ?? base
+            let artist = await Self.text(.commonIdentifierArtist, in: items) ?? ""
+            let seconds = ((try? await asset.load(.duration))?.seconds) ?? 0
+
+            let duplicate = tracks.contains {
+                $0.title == title && $0.artist == artist && abs($0.duration - seconds) < 1.5
+            }
+            if duplicate {
+                try? FileManager.default.removeItem(at: dest)
+                continue
+            }
+
+            let track = Track(title: title, artist: artist, fileName: name,
+                              duration: seconds.isFinite ? seconds : 0, sourceKey: nil)
+            tracks.insert(track, at: 0)
+            added += 1
+        }
+        if added > 0 { save() }
+        return added
+    }
+
+    private static func text(_ id: AVMetadataIdentifier, in items: [AVMetadataItem]) async -> String? {
+        guard let item = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: id).first,
+              let value = try? await item.load(.stringValue) else { return nil }
+        let t = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
     func remove(_ track: Track) {
         try? FileManager.default.removeItem(at: track.url)
+        try? FileManager.default.removeItem(at: track.coverURL)
+        try? FileManager.default.removeItem(at: Storage.lyricsDir.appendingPathComponent(track.id.uuidString + ".json"))
         tracks.removeAll { $0.id == track.id }
         save()
     }
@@ -102,6 +184,7 @@ struct BotAudio: Equatable {
     let artist: String
     let duration: Double
     let fileName: String
+    var coverFileId: Int? = nil
 }
 
 struct BotButton: Identifiable, Equatable {
@@ -140,7 +223,8 @@ struct BotMessage: Identifiable, Equatable {
                 title: au.title.isEmpty ? (fallback.isEmpty ? "Sin título" : fallback) : au.title,
                 artist: au.performer,
                 duration: Double(au.duration),
-                fileName: au.fileName
+                fileName: au.fileName,
+                coverFileId: au.albumCoverThumbnail?.file.id
             )
         case .messageDocument(let d):
             text = d.caption.text
@@ -187,5 +271,43 @@ enum AppError: LocalizedError {
         case .noBot: return "Primero configura el usuario del bot en Ajustes."
         case .incompleteDownload: return "La descarga no se completó. Inténtalo de nuevo."
         }
+    }
+}
+
+
+// MARK: - Proveedores (bots)
+
+@MainActor
+final class ProviderStore: ObservableObject {
+    @Published private(set) var usernames: [String]
+
+    init(activeBot: String) {
+        var list = UserDefaults.standard.stringArray(forKey: "botProviders") ?? []
+        let active = Self.clean(activeBot)
+        if !active.isEmpty, !list.contains(active) { list.insert(active, at: 0) }
+        usernames = list
+    }
+
+    static func clean(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "https://t.me/", with: "")
+            .replacingOccurrences(of: "@", with: "")
+    }
+
+    func add(_ raw: String) -> String? {
+        let name = Self.clean(raw)
+        guard !name.isEmpty else { return nil }
+        if !usernames.contains(name) { usernames.append(name) }
+        persist()
+        return name
+    }
+
+    func remove(_ name: String) {
+        usernames.removeAll { $0 == name }
+        persist()
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(usernames, forKey: "botProviders")
     }
 }
