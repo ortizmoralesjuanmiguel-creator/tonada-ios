@@ -1,6 +1,12 @@
 import Foundation
 import AVFoundation
 import MediaPlayer
+import UIKit
+
+/// Se crea fuera del actor principal: iOS pide la imagen desde otro hilo.
+private func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+    MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+}
 
 @MainActor
 final class PlayerService: ObservableObject {
@@ -13,6 +19,11 @@ final class PlayerService: ObservableObject {
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var seekToken = 0
+    private var isSeeking = false
+    private var artwork: MPMediaItemArtwork?
+    private var artworkTrackID: UUID?
+    private var coverObserver: NSObjectProtocol?
 
     var current: Track? {
         guard let i = index, queue.indices.contains(i) else { return nil }
@@ -28,6 +39,14 @@ final class PlayerService: ObservableObject {
             Task { @MainActor in self?.tick(seconds) }
         }
         setupRemoteCommands()
+        coverObserver = NotificationCenter.default.addObserver(
+            forName: .coverUpdated, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let t = self.current else { return }
+                await self.loadArtwork(for: t)
+            }
+        }
     }
 
     // MARK: - Control
@@ -74,9 +93,19 @@ final class PlayerService: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        seekToken += 1
+        let token = seekToken
+        isSeeking = true
         currentTime = seconds
-        updateNowPlaying()
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.seekToken == token else { return }
+                self.isSeeking = false
+                self.currentTime = seconds
+                self.updateNowPlaying()
+            }
+        }
     }
 
     func stopIfPlaying(_ track: Track) {
@@ -105,11 +134,13 @@ final class PlayerService: ObservableObject {
             Task { @MainActor in self?.next() }
         }
 
+        isSeeking = false
         currentTime = 0
         duration = track.duration
         player.play()
         isPlaying = true
         updateNowPlaying()
+        Task { await loadArtwork(for: track) }
 
         // Si la pista no traía duración, la leemos del archivo.
         Task {
@@ -120,8 +151,17 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    /// Carga la carátula para el centro de control y la pantalla de bloqueo.
+    private func loadArtwork(for track: Track) async {
+        guard let img = await ArtworkCache.shared.image(for: track),
+              current?.id == track.id else { return }
+        artwork = makeArtwork(img)
+        artworkTrackID = track.id
+        updateNowPlaying()
+    }
+
     private func tick(_ seconds: Double) {
-        guard seconds.isFinite else { return }
+        guard seconds.isFinite, !isSeeking else { return }
         currentTime = seconds
     }
 
@@ -140,6 +180,7 @@ final class PlayerService: ObservableObject {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if artworkTrackID == track.id, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 

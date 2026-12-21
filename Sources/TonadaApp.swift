@@ -5,6 +5,7 @@ struct TonadaApp: App {
     @StateObject private var telegram = TelegramService()
     @StateObject private var library = LibraryStore()
     @StateObject private var player = PlayerService()
+    @StateObject private var playlists = PlaylistStore()
     @StateObject private var providers = ProviderStore(
         activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
@@ -14,6 +15,7 @@ struct TonadaApp: App {
                 .environmentObject(telegram)
                 .environmentObject(library)
                 .environmentObject(player)
+                .environmentObject(playlists)
                 .environmentObject(providers)
                 .tint(accent)
                 .preferredColorScheme(.dark)

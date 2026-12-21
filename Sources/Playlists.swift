@@ -1,0 +1,384 @@
+import SwiftUI
+import MediaPlayer
+import AVFoundation
+import UIKit
+
+// MARK: - Modelo
+
+struct PendingSong: Codable, Hashable {
+    var title: String
+    var artist: String
+}
+
+struct Playlist: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var name: String
+    var trackIDs: [UUID]
+    var pending: [PendingSong]
+}
+
+@MainActor
+final class PlaylistStore: ObservableObject {
+    @Published private(set) var playlists: [Playlist] = []
+
+    private let file = Storage.docs.appendingPathComponent("playlists.json")
+
+    init() {
+        if let data = try? Data(contentsOf: file),
+           let list = try? JSONDecoder().decode([Playlist].self, from: data) {
+            playlists = list
+        }
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(playlists) {
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
+    func add(_ playlist: Playlist) {
+        playlists.insert(playlist, at: 0)
+        save()
+    }
+
+    func remove(_ playlist: Playlist) {
+        playlists.removeAll { $0.id == playlist.id }
+        save()
+    }
+
+    func tracks(in playlist: Playlist, library: LibraryStore) -> [Track] {
+        playlist.trackIDs.compactMap { id in library.tracks.first { $0.id == id } }
+    }
+}
+
+// MARK: - Importador de Apple Music
+
+struct ApplePlaylistInfo: Identifiable {
+    let id: UInt64
+    let name: String
+    let count: Int
+    let playlist: MPMediaPlaylist
+}
+
+@MainActor
+final class AppleMusicImporter: ObservableObject {
+    enum Phase { case idle, denied, ready, importing }
+
+    @Published var phase: Phase = .idle
+    @Published var items: [ApplePlaylistInfo] = []
+    @Published var progress: Double = 0
+    @Published var currentName = ""
+    @Published var summary: String?
+
+    func start() async {
+        let status = await withCheckedContinuation { (c: CheckedContinuation<MPMediaLibraryAuthorizationStatus, Never>) in
+            MPMediaLibrary.requestAuthorization { c.resume(returning: $0) }
+        }
+        guard status == .authorized else { phase = .denied; return }
+        let collections = MPMediaQuery.playlists().collections ?? []
+        items = collections.compactMap { col in
+            guard let pl = col as? MPMediaPlaylist else { return nil }
+            let name = pl.name ?? "Playlist"
+            return ApplePlaylistInfo(id: pl.persistentID, name: name, count: pl.items.count, playlist: pl)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        phase = .ready
+    }
+
+    func run(_ info: ApplePlaylistInfo, library: LibraryStore, store: PlaylistStore) async {
+        phase = .importing
+        progress = 0
+        summary = nil
+        currentName = info.name
+
+        let songs = info.playlist.items
+        var ids: [UUID] = []
+        var pending: [PendingSong] = []
+        var copied = 0
+
+        for (i, item) in songs.enumerated() {
+            progress = Double(i) / Double(max(songs.count, 1))
+            let title = item.title ?? "Sin título"
+            let artist = item.artist ?? ""
+            let duration = item.playbackDuration
+
+            if let found = library.existing(title: title, artist: artist, duration: duration) {
+                ids.append(found.id)
+                continue
+            }
+
+            if let source = item.assetURL, !item.hasProtectedAsset {
+                let target = library.freshMusicFile(
+                    base: artist.isEmpty ? title : "\(artist) - \(title)", ext: "m4a")
+                if await export(source, to: target.url) {
+                    let cover = item.artwork?
+                        .image(at: CGSize(width: 600, height: 600))?
+                        .jpegData(compressionQuality: 0.9)
+                    let track = library.register(fileName: target.name, title: title,
+                                                 artist: artist, duration: duration, cover: cover)
+                    ids.append(track.id)
+                    copied += 1
+                    continue
+                }
+                try? FileManager.default.removeItem(at: target.url)
+            }
+            pending.append(PendingSong(title: title, artist: artist))
+        }
+
+        store.add(Playlist(name: info.name, trackIDs: ids, pending: pending))
+        progress = 1
+        summary = "«\(info.name)»: \(ids.count) canciones en tu biblioteca"
+            + (pending.isEmpty ? "." : " y \(pending.count) que no se pudieron copiar.")
+        phase = .ready
+    }
+
+    private func export(_ source: URL, to dest: URL) async -> Bool {
+        let asset = AVURLAsset(url: source)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            return false
+        }
+        session.outputURL = dest
+        session.outputFileType = .m4a
+        await session.export()
+        return session.status == .completed
+    }
+}
+
+// MARK: - Pantallas
+
+struct PlaylistsScreen: View {
+    @EnvironmentObject var store: PlaylistStore
+    @EnvironmentObject var library: LibraryStore
+    @State private var showImport = false
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Button { showImport = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.and.arrow.down")
+                            Text("Importar desde Apple Music")
+                                .font(.inter(17, .bold)).tracking(-0.3)
+                            Spacer()
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 18).frame(height: 54)
+                        .background(accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    if store.playlists.isEmpty {
+                        Text("Todavía no tienes playlists. Impórtalas desde Apple Music.")
+                            .font(.inter(17)).foregroundStyle(Palette.secondaryText)
+                            .padding(.top, 6)
+                    }
+
+                    ForEach(store.playlists) { pl in
+                        NavigationLink(value: LibraryDest.playlist(pl.id)) {
+                            HStack(spacing: 14) {
+                                ArtworkView(track: store.tracks(in: pl, library: library).first,
+                                            size: 58, radius: 14)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pl.name)
+                                        .font(.inter(19, .semibold)).tracking(-0.5)
+                                        .foregroundStyle(.white).lineLimit(1)
+                                    Text("\(pl.trackIDs.count) canciones"
+                                         + (pl.pending.isEmpty ? "" : " · \(pl.pending.count) pendientes"))
+                                        .font(.inter(15, .medium))
+                                        .foregroundStyle(Palette.secondaryText)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(Palette.secondaryText)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    BottomSpacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+            }
+        }
+        .navigationTitle("Playlists")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Palette.background, for: .navigationBar)
+        .sheet(isPresented: $showImport) {
+            AppleMusicImportSheet()
+        }
+    }
+}
+
+struct PlaylistDetailScreen: View {
+    @EnvironmentObject var store: PlaylistStore
+    @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var player: PlayerService
+    let id: UUID
+    @Environment(\.dismiss) private var dismiss
+
+    private var playlist: Playlist? { store.playlists.first { $0.id == id } }
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            if let pl = playlist {
+                let list = store.tracks(in: pl, library: library)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if !list.isEmpty {
+                            Button {
+                                if let first = list.first { player.play(first, in: list) }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "play.fill")
+                                    Text("Reproducir").font(.inter(17, .bold))
+                                }
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity).frame(height: 50)
+                                .background(accent, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(list) { t in
+                            TrackRow(track: t, list: list)
+                        }
+
+                        if !pl.pending.isEmpty {
+                            SectionTitle(text: "No copiadas")
+                                .padding(.top, 10)
+                            Text("Estas canciones están en la nube o protegidas por Apple Music y no se pueden copiar. Toca una para copiar su nombre y pégalo en Buscar para bajarla con tu bot.")
+                                .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                                .lineSpacing(3)
+                            ForEach(pl.pending, id: \.self) { song in
+                                Button {
+                                    UIPasteboard.general.string = song.artist.isEmpty
+                                        ? song.title : "\(song.artist) \(song.title)"
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(song.title)
+                                                .font(.inter(17, .semibold))
+                                                .foregroundStyle(.white).lineLimit(1)
+                                            Text(song.artist.isEmpty ? "Artista desconocido" : song.artist)
+                                                .font(.inter(14, .medium))
+                                                .foregroundStyle(Palette.secondaryText).lineLimit(1)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "doc.on.doc")
+                                            .foregroundStyle(Palette.secondaryText)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        Button(role: .destructive) {
+                            store.remove(pl)
+                            dismiss()
+                        } label: {
+                            Text("Eliminar playlist")
+                                .font(.inter(16, .semibold))
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity).frame(height: 48)
+                        }
+                        .padding(.top, 10)
+
+                        BottomSpacer()
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 8)
+                }
+            }
+        }
+        .navigationTitle(playlist?.name ?? "Playlist")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Palette.background, for: .navigationBar)
+    }
+}
+
+struct AppleMusicImportSheet: View {
+    @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var store: PlaylistStore
+    @StateObject private var importer = AppleMusicImporter()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Apple Music")
+                        .font(.inter(30, .bold)).tracking(-1)
+                        .foregroundStyle(.white)
+                    Spacer()
+                    RoundIconButton(systemName: "xmark", size: 44) { dismiss() }
+                }
+                .padding(.top, 20)
+
+                switch importer.phase {
+                case .idle:
+                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 40)
+                case .denied:
+                    Text("No tengo permiso para leer tu música. Ve a Ajustes del iPhone → SpotyFast y activa «Contenido multimedia y Apple Music».")
+                        .font(.inter(17)).foregroundStyle(Palette.secondaryText)
+                        .lineSpacing(4)
+                case .importing:
+                    VStack(spacing: 14) {
+                        Text("Importando «\(importer.currentName)»…")
+                            .font(.inter(18, .semibold)).foregroundStyle(.white)
+                        ProgressView(value: importer.progress).tint(accent)
+                        Text("No cierres la app hasta que termine.")
+                            .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                    }
+                    .frame(maxWidth: .infinity).padding(.top, 40)
+                case .ready:
+                    if let s = importer.summary {
+                        Text(s)
+                            .font(.inter(16, .semibold)).foregroundStyle(accent)
+                    }
+                    Text("Elige la playlist que quieres traer. Solo se pueden copiar las canciones que están descargadas en tu iPhone y sin protección.")
+                        .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                        .lineSpacing(3)
+                    if importer.items.isEmpty {
+                        Text("No encontré playlists en tu iPhone.")
+                            .font(.inter(17)).foregroundStyle(.white)
+                    }
+                    ScrollView {
+                        VStack(spacing: 10) {
+                            ForEach(importer.items) { info in
+                                Button {
+                                    Task { await importer.run(info, library: library, store: store) }
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(info.name)
+                                                .font(.inter(18, .semibold)).tracking(-0.4)
+                                                .foregroundStyle(.white).lineLimit(1)
+                                            Text("\(info.count) canciones")
+                                                .font(.inter(14, .medium))
+                                                .foregroundStyle(Palette.secondaryText)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "arrow.down.circle.fill")
+                                            .font(.system(size: 26))
+                                            .foregroundStyle(accent)
+                                    }
+                                    .padding(.horizontal, 16).frame(height: 66)
+                                    .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 24)
+        }
+        .task { await importer.start() }
+        .interactiveDismissDisabled(importer.phase == .importing)
+    }
+}

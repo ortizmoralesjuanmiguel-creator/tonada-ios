@@ -318,3 +318,74 @@ extension UIImage {
                        blue: CGFloat(px[2]) / 255, alpha: 1)
     }
 }
+
+// MARK: - Icono animado play / pausa
+
+struct PlayPauseShape: Shape {
+    /// 0 = triángulo de play, 1 = dos barras de pausa.
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private static let playLeft: [CGPoint] = [
+        CGPoint(x: 0.08, y: 0), CGPoint(x: 0.5, y: 0.233),
+        CGPoint(x: 0.5, y: 0.767), CGPoint(x: 0.08, y: 1)
+    ]
+    private static let playRight: [CGPoint] = [
+        CGPoint(x: 0.5, y: 0.233), CGPoint(x: 0.98, y: 0.5),
+        CGPoint(x: 0.98, y: 0.5), CGPoint(x: 0.5, y: 0.767)
+    ]
+    private static let pauseLeft: [CGPoint] = [
+        CGPoint(x: 0.18, y: 0), CGPoint(x: 0.40, y: 0),
+        CGPoint(x: 0.40, y: 1), CGPoint(x: 0.18, y: 1)
+    ]
+    private static let pauseRight: [CGPoint] = [
+        CGPoint(x: 0.60, y: 0), CGPoint(x: 0.82, y: 0),
+        CGPoint(x: 0.82, y: 1), CGPoint(x: 0.60, y: 1)
+    ]
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for (from, to) in [(Self.playLeft, Self.pauseLeft), (Self.playRight, Self.pauseRight)] {
+            let pts: [CGPoint] = zip(from, to).map { a, b in
+                CGPoint(
+                    x: rect.minX + (a.x + (b.x - a.x) * progress) * rect.width,
+                    y: rect.minY + (a.y + (b.y - a.y) * progress) * rect.height
+                )
+            }
+            path.move(to: pts[0])
+            for p in pts.dropFirst() { path.addLine(to: p) }
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
+struct PlayPauseIcon: View {
+    let isPlaying: Bool
+    var size: CGFloat = 30
+
+    var body: some View {
+        let shape = PlayPauseShape(progress: isPlaying ? 1 : 0)
+        ZStack {
+            shape.fill()
+            shape.stroke(style: StrokeStyle(lineWidth: size * 0.12, lineJoin: .round))
+        }
+        .frame(width: size * 0.72, height: size * 0.72)
+        .frame(width: size, height: size)
+        .scaleEffect(isPlaying ? 1 : 0.92)
+        .animation(.spring(response: 0.38, dampingFraction: 0.6), value: isPlaying)
+    }
+}
+
+/// Efecto de "hundirse" al pulsar un botón.
+struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}

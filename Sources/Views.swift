@@ -309,6 +309,8 @@ struct TrackRow: View {
 enum LibraryDest: Hashable {
     case songs, favorites, artists, imported, recent
     case artist(String)
+    case playlists
+    case playlist(UUID)
 }
 
 enum LibraryFilter: Hashable {
@@ -318,6 +320,7 @@ enum LibraryFilter: Hashable {
 struct LibraryView: View {
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
+    @EnvironmentObject var playlists: PlaylistStore
     @State private var query = ""
     @State private var filter: LibraryFilter = .all
 
@@ -326,7 +329,7 @@ struct LibraryView: View {
         case .songs, .recent: return library.tracks
         case .favorites: return library.tracks.filter { $0.isFavorite }
         case .imported: return library.tracks.filter { $0.isImported }
-        case .artists: return library.tracks
+        case .artists, .playlists, .playlist: return library.tracks
         case .artist(let name): return library.tracks.filter { artistName($0) == name }
         }
     }
@@ -417,6 +420,11 @@ struct LibraryView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            NavigationLink(value: LibraryDest.playlists) {
+                                StatCard(title: "Playlists", count: playlists.playlists.count,
+                                         art: nil, wide: true)
+                            }
+                            .buttonStyle(.plain)
                             NavigationLink(value: LibraryDest.recent) {
                                 StatCard(title: "Añadidas recientemente", count: library.tracks.count,
                                          art: library.tracks.first, wide: true)
@@ -444,6 +452,10 @@ struct LibraryView: View {
                     TrackListScreen(title: "Importadas", tracks: tracks(for: dest))
                 case .recent:
                     TrackListScreen(title: "Añadidas recientemente", tracks: tracks(for: dest))
+                case .playlists:
+                    PlaylistsScreen()
+                case .playlist(let id):
+                    PlaylistDetailScreen(id: id)
                 }
             }
         }
@@ -570,12 +582,11 @@ struct MiniPlayer: View {
                 }
                 Spacer(minLength: 0)
                 Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 30))
+                    PlayPauseIcon(isPlaying: player.isPlaying, size: 30)
                         .foregroundStyle(.white)
                         .frame(width: 48, height: 48)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleStyle())
                 Button { player.next() } label: {
                     Image(systemName: "forward.fill")
                         .font(.system(size: 30))
@@ -636,11 +647,19 @@ struct NowPlayingView: View {
         }
         // El fondo va como "background" para que no altere el diseño de la pantalla.
         .background {
-            LinearGradient(
-                colors: [tint, tint.opacity(0.6), Palette.background],
-                startPoint: .top, endPoint: .bottom
-            )
+            ZStack {
+                Color.black
+                LinearGradient(
+                    stops: [
+                        .init(color: tint, location: 0),
+                        .init(color: tint.opacity(0.55), location: 0.45),
+                        .init(color: Color.black, location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
             .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.6), value: tint)
         }
         .task(id: player.current?.id) { await updateTint() }
         .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
@@ -667,8 +686,8 @@ struct NowPlayingView: View {
         }
         var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
         avg.getHue(&h, saturation: &sat, brightness: &br, alpha: &al)
-        let adjusted = UIColor(hue: h, saturation: min(1, sat * 1.1),
-                               brightness: min(0.55, max(0.32, br)), alpha: 1)
+        let adjusted = UIColor(hue: h, saturation: min(1, max(sat, 0.25) * 1.15),
+                               brightness: min(0.72, max(0.42, br)), alpha: 1)
         if player.current?.id == t.id { tint = Color(adjusted) }
     }
 
@@ -753,15 +772,19 @@ struct NowPlayingView: View {
                 Slider(
                     value: Binding(
                         get: { scrubbing ? scrubValue : player.currentTime },
-                        set: { scrubValue = $0 }
+                        set: { scrubbing = true; scrubValue = $0 }
                     ),
                     in: 0...max(player.duration, 1),
                     onEditingChanged: { editing in
                         if editing {
+                            scrubValue = player.currentTime
                             scrubbing = true
                         } else {
                             player.seek(to: scrubValue)
-                            scrubbing = false
+                            // Esperamos un instante para que el reproductor ya esté en la nueva posición.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                scrubbing = false
+                            }
                         }
                     }
                 )
@@ -784,9 +807,9 @@ struct NowPlayingView: View {
                 }
                 .frame(maxWidth: .infinity)
                 Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 56))
+                    PlayPauseIcon(isPlaying: player.isPlaying, size: 64)
                 }
+                .buttonStyle(PressScaleStyle())
                 .frame(maxWidth: .infinity)
                 Button { player.next() } label: {
                     Image(systemName: "forward.fill").font(.system(size: 44))

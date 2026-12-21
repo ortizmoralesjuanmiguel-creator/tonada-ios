@@ -100,6 +100,37 @@ final class LibraryStore: ObservableObject {
         return track
     }
 
+    /// Busca una canción ya existente (mismo título, artista y duración parecida).
+    func existing(title: String, artist: String, duration: Double) -> Track? {
+        tracks.first {
+            $0.title.lowercased() == title.lowercased()
+                && $0.artist.lowercased() == artist.lowercased()
+                && abs($0.duration - duration) < 2.5
+        }
+    }
+
+    /// Reserva un nombre de archivo libre en la carpeta de música.
+    func freshMusicFile(base: String, ext: String) -> (name: String, url: URL) {
+        let clean = Self.safeName(base)
+        var name = "\(clean).\(ext)"
+        var n = 1
+        while FileManager.default.fileExists(atPath: Storage.musicDir.appendingPathComponent(name).path) {
+            n += 1
+            name = "\(clean) \(n).\(ext)"
+        }
+        return (name, Storage.musicDir.appendingPathComponent(name))
+    }
+
+    /// Registra un archivo que ya está dentro de la carpeta de música.
+    func register(fileName: String, title: String, artist: String, duration: Double, cover: Data?) -> Track {
+        let track = Track(title: title, artist: artist, fileName: fileName,
+                          duration: duration, sourceKey: nil)
+        if let cover { try? cover.write(to: track.coverURL, options: .atomic) }
+        tracks.insert(track, at: 0)
+        save()
+        return track
+    }
+
     func toggleFavorite(_ track: Track) {
         guard let i = tracks.firstIndex(where: { $0.id == track.id }) else { return }
         tracks[i].favorite = !tracks[i].isFavorite

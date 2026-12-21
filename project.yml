@@ -27,6 +27,7 @@ targets:
           - Inter24pt-SemiBold.ttf
           - Inter24pt-Bold.ttf
           - Inter24pt-ExtraBold.ttf
+        NSAppleMusicUsageDescription: SpotyFast necesita leer tus playlists de Apple Music para importarlas.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
