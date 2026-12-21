@@ -77,12 +77,28 @@ final class LyricsStore: ObservableObject {
 
     private static func fetch(_ track: Track) async -> StoredLyrics? {
         let title = clean(track.title)
-        var comps = URLComponents(string: "https://lrclib.net/api/search")
-        var items = [URLQueryItem(name: "track_name", value: title)]
-        if !track.artist.isEmpty {
-            items.append(URLQueryItem(name: "artist_name", value: track.artist))
+        let artist = firstArtist(track.artist)
+
+        // Primero con título y artista; si no hay nada, solo con el título.
+        var attempts: [[URLQueryItem]] = []
+        if !artist.isEmpty {
+            attempts.append([URLQueryItem(name: "track_name", value: title),
+                             URLQueryItem(name: "artist_name", value: artist)])
         }
-        comps?.queryItems = items
+        attempts.append([URLQueryItem(name: "track_name", value: title)])
+        if !artist.isEmpty {
+            attempts.append([URLQueryItem(name: "q", value: artist + " " + title)])
+        }
+
+        for query in attempts {
+            if let found = await search(query, track: track) { return found }
+        }
+        return nil
+    }
+
+    private static func search(_ query: [URLQueryItem], track: Track) async -> StoredLyrics? {
+        var comps = URLComponents(string: "https://lrclib.net/api/search")
+        comps?.queryItems = query
         guard let url = comps?.url else { return nil }
 
         var request = URLRequest(url: url)
@@ -104,23 +120,32 @@ final class LyricsStore: ObservableObject {
         }
         // Prefiere letras sincronizadas y la duración más parecida.
         let best = usable
-            .filter { ($0.syncedLyrics ?? "").isEmpty == false && distance($0) <= 6 }
+            .filter { ($0.syncedLyrics ?? "").isEmpty == false && distance($0) <= 8 }
             .min { distance($0) < distance($1) }
-            ?? usable.filter { distance($0) <= 6 }.min { distance($0) < distance($1) }
-            ?? usable.first
+            ?? usable.filter { distance($0) <= 8 }.min { distance($0) < distance($1) }
 
         guard let best else { return nil }
         return StoredLyrics(plain: best.plainLyrics, synced: best.syncedLyrics)
     }
 
-    /// Quita textos como "(Official Video)" o "[Letra]" que estorban en la búsqueda.
+    /// Quita textos como "(Official Video)", "[Letra]", "| @canal" o "ft. alguien".
     private static func clean(_ title: String) -> String {
         var t = title
-        for pattern in ["\\(.*?\\)", "\\[.*?\\]"] {
+        if let bar = t.firstIndex(of: "|") { t = String(t[..<bar]) }
+        for pattern in ["\\(.*?\\)", "\\[.*?\\]", "@\\S+"] {
             t = t.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
         }
         let trimmed = t.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? title : trimmed
+    }
+
+    /// De "Justym, El Ondure & Otro" deja solo el primer artista.
+    private static func firstArtist(_ artist: String) -> String {
+        var a = artist
+        for sep in [",", "&", " feat.", " ft.", " x ", " X ", " con "] {
+            if let r = a.range(of: sep) { a = String(a[..<r.lowerBound]) }
+        }
+        return a.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - LRC

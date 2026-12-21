@@ -622,178 +622,29 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
-    @State private var background: UIImage?
+    @State private var tint: Color = Palette.glow
     @State private var showQueue = false
     @State private var showLyrics = false
     @StateObject private var lyrics = LyricsStore()
 
     var body: some View {
-        ZStack {
-            Backdrop()
-            if let background {
-                Image(uiImage: background)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 70)
-                    .opacity(0.45)
-                    .ignoresSafeArea()
-            }
-            LinearGradient(colors: [Color.black.opacity(0.1), Color.black.opacity(0.45)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-
+        GeometryReader { geo in
             if let track = player.current {
-                GeometryReader { geo in
-                    let side = min(geo.size.width - 48, geo.size.height * 0.42)
-                    VStack(spacing: 0) {
-                        Capsule().fill(Color.white.opacity(0.35)).frame(width: 44, height: 5)
-                            .padding(.top, 10)
-                        Spacer(minLength: 12)
-
-                        if showLyrics {
-                            LyricsPanel(lyrics: lyrics, side: side)
-                                .padding(.horizontal, 24)
-                        } else {
-                            ArtworkView(track: track, size: side, radius: 32)
-                                .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
-                        }
-
-                        Spacer(minLength: 20)
-
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 10) {
-                                    Text(track.title)
-                                        .font(.inter(30, .bold)).tracking(-1)
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1).minimumScaleFactor(0.6)
-                                    Text(track.format)
-                                        .font(.inter(13, .semibold))
-                                        .foregroundStyle(Color.white.opacity(0.7))
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .stroke(Color.white.opacity(0.5), lineWidth: 1.5))
-                                }
-                                Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
-                                    .font(.inter(22, .semibold)).tracking(-0.6)
-                                    .foregroundStyle(Palette.secondaryText)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            RoundIconButton(
-                                systemName: (library.tracks.first { $0.id == track.id }?.isFavorite ?? false)
-                                    ? "heart.fill" : "heart",
-                                size: 52
-                            ) { library.toggleFavorite(track) }
-                            RoundIconButton(systemName: "chevron.down", size: 52) { dismiss() }
-                        }
-                        .padding(.horizontal, 24)
-
-                        Spacer(minLength: 16)
-
-                        VStack(spacing: 6) {
-                            Slider(
-                                value: Binding(
-                                    get: { scrubbing ? scrubValue : player.currentTime },
-                                    set: { scrubValue = $0 }
-                                ),
-                                in: 0...max(player.duration, 1),
-                                onEditingChanged: { editing in
-                                    if editing {
-                                        scrubbing = true
-                                    } else {
-                                        player.seek(to: scrubValue)
-                                        scrubbing = false
-                                    }
-                                }
-                            )
-                            .tint(.white)
-                            HStack {
-                                Text(formatTime(scrubbing ? scrubValue : player.currentTime))
-                                Spacer()
-                                Text(formatTime(player.duration))
-                            }
-                            .font(.inter(15, .medium))
-                            .foregroundStyle(Color.white.opacity(0.85))
-                        }
-                        .padding(.horizontal, 24)
-
-                        Spacer(minLength: 12)
-
-                        HStack(spacing: 0) {
-                            Button { player.previous() } label: {
-                                Image(systemName: "backward.fill").font(.system(size: 48))
-                            }
-                            .frame(maxWidth: .infinity)
-                            Button { player.toggle() } label: {
-                                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 60))
-                            }
-                            .frame(maxWidth: .infinity)
-                            Button { player.next() } label: {
-                                Image(systemName: "forward.fill").font(.system(size: 48))
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .foregroundStyle(.white)
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 24)
-
-                        Spacer(minLength: 16)
-
-                        HStack(spacing: 10) {
-                            Image(systemName: "speaker.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(Palette.secondaryText)
-                            SystemVolumeSlider().frame(height: 34)
-                            Image(systemName: "speaker.wave.3.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(Palette.secondaryText)
-                        }
-                        .padding(.horizontal, 24)
-
-                        Spacer(minLength: 10)
-
-                        HStack {
-                            HStack(spacing: 6) {
-                                RoutePickerButton().frame(width: 28, height: 28)
-                                Text("Salida de audio")
-                                    .font(.inter(15, .semibold))
-                                    .foregroundStyle(.white)
-                            }
-                            .padding(.horizontal, 16).frame(height: 44)
-                            .background(Palette.chip, in: Capsule())
-                            Spacer()
-                            HStack(spacing: 0) {
-                                Button { showLyrics.toggle() } label: {
-                                    Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 56, height: 44)
-                                }
-                                .buttonStyle(.plain)
-                                Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 22)
-                                Button { showQueue = true } label: {
-                                    Image(systemName: "list.bullet")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 56, height: 44)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .background(Palette.chip, in: Capsule())
-                        }
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 14)
-                    }
-                }
+                content(track: track, size: geo.size)
+                    .frame(width: geo.size.width, height: geo.size.height)
             }
         }
-        .task(id: player.current?.id) {
-            background = nil
-            if let t = player.current {
-                background = await ArtworkCache.shared.image(for: t)
-            }
+        // El fondo va como "background" para que no altere el diseño de la pantalla.
+        .background {
+            LinearGradient(
+                colors: [tint, tint.opacity(0.6), Palette.background],
+                startPoint: .top, endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        }
+        .task(id: player.current?.id) { await updateTint() }
+        .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
+            Task { await updateTint() }
         }
         .task(id: "\(showLyrics)-\(player.current?.id.uuidString ?? "")") {
             if showLyrics, let t = player.current {
@@ -805,12 +656,203 @@ struct NowPlayingView: View {
         }
         .presentationDragIndicator(.hidden)
     }
+
+    /// Color de fondo tomado de la carátula, como en la app original.
+    private func updateTint() async {
+        guard let t = player.current else { return }
+        guard let img = await ArtworkCache.shared.image(for: t),
+              let avg = img.averageColor() else {
+            if player.current?.id == t.id { tint = Palette.glow }
+            return
+        }
+        var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
+        avg.getHue(&h, saturation: &sat, brightness: &br, alpha: &al)
+        let adjusted = UIColor(hue: h, saturation: min(1, sat * 1.1),
+                               brightness: min(0.55, max(0.32, br)), alpha: 1)
+        if player.current?.id == t.id { tint = Color(adjusted) }
+    }
+
+    private func content(track: Track, size: CGSize) -> some View {
+        let side = max(120, min(size.width - 48, size.height * 0.40))
+        let isFavorite = library.tracks.first { $0.id == track.id }?.isFavorite ?? false
+
+        return VStack(spacing: 0) {
+            Capsule().fill(Color.white.opacity(0.35)).frame(width: 44, height: 5)
+                .padding(.top, 10)
+
+            if showLyrics {
+                // Modo letra: cabecera pequeña y la letra ocupando toda la pantalla.
+                HStack(spacing: 14) {
+                    ArtworkView(track: track, size: 56, radius: 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.inter(19, .bold)).tracking(-0.5)
+                            .foregroundStyle(.white).lineLimit(1)
+                        Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
+                            .font(.inter(15, .medium))
+                            .foregroundStyle(Palette.secondaryText).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 18)
+
+                LyricsPanel(lyrics: lyrics)
+                    .padding(.horizontal, 24)
+                    .frame(maxHeight: .infinity)
+
+                VStack(spacing: 10) {
+                    RoundIconButton(systemName: "chevron.up", size: 38) { showLyrics = false }
+                    RoundIconButton(systemName: isFavorite ? "heart.fill" : "heart", size: 38) {
+                        library.toggleFavorite(track)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 6)
+            } else {
+                Spacer(minLength: 12)
+
+                ArtworkView(track: track, size: side, radius: 32)
+                    .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+
+                Spacer(minLength: 20)
+
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            Text(track.title)
+                                .font(.inter(30, .bold)).tracking(-1)
+                                .foregroundStyle(.white)
+                                .lineLimit(1).minimumScaleFactor(0.6)
+                            Text(track.format)
+                                .font(.inter(13, .semibold))
+                                .foregroundStyle(Color.white.opacity(0.7))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(Color.white.opacity(0.5), lineWidth: 1.5))
+                                .fixedSize()
+                        }
+                        Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
+                            .font(.inter(22, .semibold)).tracking(-0.6)
+                            .foregroundStyle(Palette.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    RoundIconButton(systemName: isFavorite ? "heart.fill" : "heart", size: 52) {
+                        library.toggleFavorite(track)
+                    }
+                    RoundIconButton(systemName: "chevron.down", size: 52) { dismiss() }
+                }
+                .padding(.horizontal, 24)
+
+                Spacer(minLength: 16)
+            }
+
+            VStack(spacing: 6) {
+                Slider(
+                    value: Binding(
+                        get: { scrubbing ? scrubValue : player.currentTime },
+                        set: { scrubValue = $0 }
+                    ),
+                    in: 0...max(player.duration, 1),
+                    onEditingChanged: { editing in
+                        if editing {
+                            scrubbing = true
+                        } else {
+                            player.seek(to: scrubValue)
+                            scrubbing = false
+                        }
+                    }
+                )
+                .tint(.white)
+                HStack {
+                    Text(formatTime(scrubbing ? scrubValue : player.currentTime))
+                    Spacer()
+                    Text(formatTime(player.duration))
+                }
+                .font(.inter(15, .medium))
+                .foregroundStyle(Color.white.opacity(0.85))
+            }
+            .padding(.horizontal, 24)
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 0) {
+                Button { player.previous() } label: {
+                    Image(systemName: "backward.fill").font(.system(size: 44))
+                }
+                .frame(maxWidth: .infinity)
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 56))
+                }
+                .frame(maxWidth: .infinity)
+                Button { player.next() } label: {
+                    Image(systemName: "forward.fill").font(.system(size: 44))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .foregroundStyle(.white)
+            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+
+            Spacer(minLength: 16)
+
+            HStack(spacing: 10) {
+                Image(systemName: "speaker.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.secondaryText)
+                SystemVolumeSlider().frame(maxWidth: .infinity).frame(height: 34)
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.secondaryText)
+            }
+            .padding(.horizontal, 24)
+
+            Spacer(minLength: 10)
+
+            HStack {
+                HStack(spacing: 6) {
+                    RoutePickerButton().frame(width: 28, height: 28)
+                    Text("Salida de audio")
+                        .font(.inter(15, .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 16).frame(height: 44)
+                .background(Palette.chip, in: Capsule())
+                Spacer(minLength: 8)
+                HStack(spacing: 0) {
+                    if !showLyrics {
+                        Button { showLyrics = true } label: {
+                            Image(systemName: "quote.bubble")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 56, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1, height: 22)
+                    }
+                    Button { showQueue = true } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 56, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .background(Palette.chip, in: Capsule())
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 14)
+        }
+    }
 }
 
 struct LyricsPanel: View {
     @EnvironmentObject var player: PlayerService
     @ObservedObject var lyrics: LyricsStore
-    let side: CGFloat
 
     private var currentIndex: Int? {
         lyrics.lines.lastIndex(where: { $0.time <= player.currentTime + 0.25 })
@@ -825,11 +867,11 @@ struct LyricsPanel: View {
             } else if let plain = lyrics.plain {
                 ScrollView(showsIndicators: false) {
                     Text(plain)
-                        .font(.inter(22, .bold)).tracking(-0.5)
-                        .foregroundStyle(Color.white.opacity(0.9))
-                        .lineSpacing(8)
+                        .font(.inter(26, .bold)).tracking(-0.7)
+                        .foregroundStyle(Color.white.opacity(0.92))
+                        .lineSpacing(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 24)
                 }
             } else {
                 Text("No encontré la letra de esta canción.")
@@ -838,29 +880,38 @@ struct LyricsPanel: View {
                     .multilineTextAlignment(.center)
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: side)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .mask(
+            LinearGradient(
+                stops: [.init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.10),
+                        .init(color: .black, location: 0.88),
+                        .init(color: .clear, location: 1)],
+                startPoint: .top, endPoint: .bottom
+            )
+        )
     }
 
     private var synced: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 26) {
                     ForEach(lyrics.lines) { line in
                         Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.inter(28, .bold)).tracking(-0.8)
-                            .foregroundStyle(line.id == currentIndex ? Color.white : Color.white.opacity(0.32))
+                            .font(.inter(32, .bold)).tracking(-1)
+                            .foregroundStyle(line.id == currentIndex ? Color.white : Color.white.opacity(0.33))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(line.id)
                             .onTapGesture { player.seek(to: line.time) }
                     }
                 }
-                .padding(.vertical, side * 0.35)
+                .padding(.top, 60)
+                .padding(.bottom, 220)
             }
             .onChange(of: currentIndex) { index in
                 guard let index else { return }
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    proxy.scrollTo(index, anchor: .center)
+                withAnimation(.easeInOut(duration: 0.4)) {
+                    proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.3))
                 }
             }
         }

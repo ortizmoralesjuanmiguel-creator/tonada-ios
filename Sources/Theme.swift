@@ -78,12 +78,24 @@ final class ArtworkCache {
         if let img = await embedded(for: track) { return store(img, key: key) }
 
         if let data = try? Data(contentsOf: track.coverURL), let img = UIImage(data: data) {
+            // Las miniaturas de Telegram son pequeñas: intenta mejorarlas con una portada más grande.
+            if img.size.width < 320, !failedOnline.contains(key),
+               let better = await Self.onlineCover(for: track), let bigger = UIImage(data: better) {
+                try? better.write(to: track.coverURL, options: .atomic)
+                return store(bigger, key: key)
+            }
+            failedOnline.insert(key)
             return store(img, key: key)
         }
 
         if !failedOnline.contains(key), let data = await Self.onlineCover(for: track),
            let img = UIImage(data: data) {
             try? data.write(to: track.coverURL, options: .atomic)
+            return store(img, key: key)
+        }
+        // Mientras buscábamos, otra tarea pudo guardar la carátula (por ejemplo, la de Telegram).
+        if let hit = cache.object(forKey: key as NSString) { return hit }
+        if let data = try? Data(contentsOf: track.coverURL), let img = UIImage(data: data) {
             return store(img, key: key)
         }
         failedOnline.insert(key)
@@ -182,13 +194,16 @@ struct ArtworkView: View {
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: track?.id) {
             image = nil
-            if let track {
-                image = await ArtworkCache.shared.image(for: track)
+            if let track, let found = await ArtworkCache.shared.image(for: track) {
+                image = found
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
             guard let track else { return }
-            Task { image = await ArtworkCache.shared.image(for: track) }
+            Task {
+                // Solo se reemplaza si hay imagen: una búsqueda antigua que termina tarde no debe borrarla.
+                if let found = await ArtworkCache.shared.image(for: track) { image = found }
+            }
         }
     }
 }
@@ -285,4 +300,21 @@ func formatTime(_ seconds: Double) -> String {
     guard seconds.isFinite, seconds >= 0 else { return "0:00" }
     let s = Int(seconds.rounded())
     return String(format: "%d:%02d", s / 60, s % 60)
+}
+
+extension UIImage {
+    /// Color medio de la imagen (se reduce a un solo píxel).
+    func averageColor() -> UIColor? {
+        guard let cg = cgImage else { return nil }
+        guard let ctx = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let raw = ctx.data else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let px = raw.assumingMemoryBound(to: UInt8.self)
+        return UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255,
+                       blue: CGFloat(px[2]) / 255, alpha: 1)
+    }
 }
