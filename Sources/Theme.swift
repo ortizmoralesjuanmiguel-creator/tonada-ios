@@ -92,6 +92,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
         return Color(red: c.0, green: c.1, blue: c.2)
     }
 
+    /// Versión clara del color del tema, para botones y textos de acento (se leen bien sobre fondo oscuro).
+    var bright: Color {
+        switch self {
+        case .black, .white: return .white
+        default:
+            let c = rgb
+            return Color(red: c.0 * 0.45 + 0.55, green: c.1 * 0.45 + 0.55, blue: c.2 * 0.45 + 0.55)
+        }
+    }
+
     /// Color del símbolo de música de Inicio: el mismo tono pero más oscuro;
     /// en negro se ve blanco y en blanco se ve negro.
     var iconColor: Color {
@@ -195,7 +205,9 @@ final class ArtworkCache: @unchecked Sendable {
         if let hit = cache.object(forKey: key as NSString) { return hit }
         let baseKey = track.id.uuidString
 
-        if let img = await embedded(for: track, maxPixel: maxPixel) { return store(img, key: key) }
+        if track.customCover != true, let img = await embedded(for: track, maxPixel: maxPixel) {
+            return store(img, key: key)
+        }
 
         if let img = Self.readFile(track.coverURL, maxPixel: maxPixel) {
             // Las miniaturas de Telegram son pequeñas: se intenta mejorarlas con una portada más grande.
@@ -225,6 +237,17 @@ final class ArtworkCache: @unchecked Sendable {
         try? data.write(to: track.coverURL, options: .atomic)
         for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
         setFailed(track.id.uuidString, false)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
+        }
+    }
+
+    /// Carátula elegida por el usuario: manda sobre la incrustada en el archivo.
+    func setCustomCover(_ data: Data, for track: Track) {
+        try? data.write(to: track.coverURL, options: .atomic)
+        for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
+        setFailed(track.id.uuidString, false)
+        AnimatedArtMaker.purge(track.id)
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
         }

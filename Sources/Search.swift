@@ -37,12 +37,40 @@ final class SearchModel: ObservableObject {
     @Published var busy: Set<String> = []
     @Published var saved: Set<String> = []
     @Published var scrollTick = 0
+    @Published var history: [String] = UserDefaults.standard.stringArray(forKey: "searchHistory") ?? []
+
+    func remember(_ text: String) {
+        var list = history.filter { $0.lowercased() != text.lowercased() }
+        list.insert(text, at: 0)
+        history = Array(list.prefix(25))
+        UserDefaults.standard.set(history, forKey: "searchHistory")
+    }
+
+    func forget(_ text: String) {
+        history.removeAll { $0 == text }
+        UserDefaults.standard.set(history, forKey: "searchHistory")
+    }
+
+    func clearHistory() {
+        history = []
+        UserDefaults.standard.removeObject(forKey: "searchHistory")
+    }
+
+    /// Vuelve a la pantalla inicial (con el historial).
+    func clearResults() {
+        currentQuery = nil
+        pages = [:]
+        modes = [:]
+        failed = false
+        showThread = false
+    }
 
     // MARK: Búsqueda
 
     func submit(_ raw: String, telegram: TelegramService) async {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if !text.hasPrefix("/") { remember(text) }
         searching = true
         showThread = false
         failed = false
@@ -175,6 +203,7 @@ final class SearchModel: ObservableObject {
 // MARK: - Pantalla de búsqueda
 
 struct SearchView: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var telegram: TelegramService
     @EnvironmentObject var model: SearchModel
     @State private var query = ""
@@ -208,7 +237,10 @@ struct SearchView: View {
                                 .submitLabel(.search)
                                 .onSubmit(sendQuery)
                             if !query.isEmpty {
-                                Button { query = "" } label: {
+                                Button {
+                                    query = ""
+                                    model.clearResults()
+                                } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.system(size: 20))
                                         .foregroundStyle(Palette.secondaryText)
@@ -217,7 +249,7 @@ struct SearchView: View {
                                 Button(action: sendQuery) {
                                     Image(systemName: "arrow.up.circle.fill")
                                         .font(.system(size: 30))
-                                        .foregroundStyle(accent)
+                                        .foregroundStyle(themes.theme.bright)
                                 }
                                 .buttonStyle(PressScaleStyle())
                             }
@@ -252,6 +284,8 @@ struct SearchView: View {
 
                     Color.clear.frame(height: 1).id("results")
 
+                    if showHistory { historySection }
+
                     results
 
                     BottomSpacer()
@@ -264,6 +298,54 @@ struct SearchView: View {
                 withAnimation(.easeInOut(duration: 0.4)) {
                     proxy.scrollTo("results", anchor: .top)
                 }
+            }
+        }
+    }
+
+    private var showHistory: Bool {
+        hasBot && !model.history.isEmpty && !model.searching && !model.loading
+            && model.currentQuery == nil && !model.showThread && !model.failed
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Búsquedas recientes")
+                    .font(.inter(22, .bold)).tracking(-0.6).foregroundStyle(.white)
+                Spacer()
+                Button { model.clearHistory() } label: {
+                    Text("Borrar").font(.inter(15, .semibold)).foregroundStyle(themes.theme.bright)
+                }
+                .buttonStyle(PressScaleStyle())
+            }
+            .padding(.bottom, 6)
+            ForEach(model.history, id: \.self) { item in
+                HStack(spacing: 12) {
+                    Button {
+                        query = item
+                        sendQuery()
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 17))
+                                .foregroundStyle(Palette.secondaryText)
+                            Text(item)
+                                .font(.inter(18, .medium)).tracking(-0.3)
+                                .foregroundStyle(.white).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressScaleStyle(scale: 0.97))
+                    Button { model.forget(item) } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Palette.secondaryText)
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(PressScaleStyle())
+                }
+                .padding(.vertical, 6)
             }
         }
     }
@@ -377,6 +459,7 @@ struct InlineThumb: View {
 }
 
 struct InlineRow: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var telegram: TelegramService
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
@@ -429,7 +512,7 @@ struct InlineRow: View {
                                 .font(.system(size: 18, weight: .semibold))
                         }
                     }
-                    .foregroundStyle(saved ? accent : .white)
+                    .foregroundStyle(saved ? themes.theme.bright : .white)
                     .frame(width: 52, height: 52)
                     .background(Palette.chip, in: Circle())
                 }

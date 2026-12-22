@@ -33,12 +33,13 @@ struct BotTab: View {
 }
 
 struct InfoMessage: View {
+    @EnvironmentObject var themes: ThemeStore
     let icon: String
     let text: String
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 44)).foregroundStyle(accent)
+            Image(systemName: icon).font(.system(size: 44)).foregroundStyle(themes.theme.iconColor)
             Text(text)
                 .font(.inter(17))
                 .multilineTextAlignment(.center)
@@ -49,6 +50,7 @@ struct InfoMessage: View {
 }
 
 struct PrimaryButton: View {
+    @EnvironmentObject var themes: ThemeStore
     let title: String
     let enabled: Bool
     let action: () -> Void
@@ -60,7 +62,7 @@ struct PrimaryButton: View {
                 .foregroundStyle(.black)
                 .frame(maxWidth: .infinity)
                 .frame(height: 58)
-                .background(accent.opacity(enabled ? 1 : 0.4), in: Capsule())
+                .background(themes.theme.bright.opacity(enabled ? 1 : 0.4), in: Capsule())
         }
         .buttonStyle(PressScaleStyle())
         .disabled(!enabled)
@@ -209,6 +211,7 @@ struct MessageCard: View {
 }
 
 struct AudioCard: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var telegram: TelegramService
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
@@ -231,10 +234,10 @@ struct AudioCard: View {
                 }
                 if saved {
                     Text("En tu biblioteca")
-                        .font(.inter(13, .semibold)).foregroundStyle(accent)
+                        .font(.inter(13, .semibold)).foregroundStyle(themes.theme.bright)
                 } else if busy {
                     Text("Descargando…")
-                        .font(.inter(13, .semibold)).foregroundStyle(accent)
+                        .font(.inter(13, .semibold)).foregroundStyle(themes.theme.bright)
                 }
             }
             Spacer(minLength: 0)

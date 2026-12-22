@@ -10,6 +10,7 @@ struct TonadaApp: App {
     @StateObject private var searchModel = SearchModel()
     @StateObject private var themes = ThemeStore()
     @StateObject private var stats = ListenStats()
+    @StateObject private var eq = EQStore()
     @StateObject private var providers = ProviderStore(
         activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
@@ -24,8 +25,9 @@ struct TonadaApp: App {
                 .environmentObject(searchModel)
                 .environmentObject(themes)
                 .environmentObject(stats)
+                .environmentObject(eq)
                 .environmentObject(providers)
-                .tint(accent)
+                .tint(themes.theme.bright)
                 .preferredColorScheme(.dark)
                 .task {
                     telegram.start()

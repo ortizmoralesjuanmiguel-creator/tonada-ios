@@ -44,6 +44,21 @@ struct MainTabs: View {
             if let t = player.current { await lyrics.load(for: t) }
             if let n = player.nextTrack { await lyrics.prefetch(n) }
         }
+        .alert("No se pudo reproducir", isPresented: Binding(
+            get: { player.failedTrack != nil },
+            set: { if !$0 { player.clearFailure() } }
+        )) {
+            Button("Eliminar canción", role: .destructive) {
+                if let t = player.failedTrack {
+                    player.stopIfPlaying(t)
+                    library.remove(t)
+                }
+                player.clearFailure()
+            }
+            Button("OK", role: .cancel) { player.clearFailure() }
+        } message: {
+            Text("«\(player.failedTrack?.title ?? "")» está dañada o tiene un formato que el iPhone no puede reproducir. Puedes eliminarla y volver a descargarla.")
+        }
         .onChange(of: library.tracks.count) { _ in
             Task { await library.fillAlbums() }
         }
@@ -105,10 +120,12 @@ struct ImportButton: View {
     @EnvironmentObject var library: LibraryStore
     var compact = false
     @State private var show = false
+    @State private var showChoice = false
+    @State private var showApple = false
     @State private var message: String?
 
     var body: some View {
-        Button { show = true } label: {
+        Button { showChoice = true } label: {
             HStack(spacing: 10) {
                 Image(systemName: "square.and.arrow.down")
                 if !compact { Text("Importar") }
@@ -121,6 +138,12 @@ struct ImportButton: View {
             .background(Palette.field, in: Capsule())
         }
         .buttonStyle(PressScaleStyle())
+        .confirmationDialog("Importar música", isPresented: $showChoice) {
+            Button("Desde Archivos") { show = true }
+            Button("Desde Apple Music") { showApple = true }
+            Button("Cancelar", role: .cancel) {}
+        }
+        .sheet(isPresented: $showApple) { AppleSongsSheet() }
         .fileImporter(isPresented: $show, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
@@ -154,8 +177,6 @@ struct HomeView: View {
     let goTo: (AppTab) -> Void
 
     @State private var query = ""
-
-    private var favorites: [Track] { library.tracks.filter { $0.isFavorite } }
 
     private var q: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
@@ -203,29 +224,6 @@ struct HomeView: View {
                             }
                         }
 
-                        if !favorites.isEmpty && q.isEmpty {
-                            VStack(alignment: .leading, spacing: 16) {
-                                SectionTitle(text: "Tus favoritas")
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 16) {
-                                        ForEach(favorites) { t in
-                                            Button { player.play(t, in: favorites) } label: {
-                                                VStack(alignment: .leading, spacing: 8) {
-                                                    ArtworkView(track: t, size: 150, radius: 22)
-                                                    Text(t.title)
-                                                        .font(.inter(16, .semibold))
-                                                        .foregroundStyle(.white)
-                                                        .lineLimit(1)
-                                                        .frame(width: 150, alignment: .leading)
-                                                }
-                                            }
-                                            .buttonStyle(PressScaleStyle())
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                         LazyVStack(alignment: .leading, spacing: 18) {
                             Button { goTo(.library) } label: {
                                 HStack {
@@ -261,6 +259,7 @@ struct HomeView: View {
 }
 
 struct EmptyHomeCard: View {
+    @EnvironmentObject var themes: ThemeStore
     let goTo: (AppTab) -> Void
 
     var body: some View {
@@ -276,7 +275,7 @@ struct EmptyHomeCard: View {
                         .font(.inter(17, .bold)).tracking(-0.3)
                         .foregroundStyle(.black)
                         .padding(.horizontal, 22).frame(height: 52)
-                        .background(accent, in: Capsule())
+                        .background(themes.theme.bright, in: Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
                 ImportButton()
@@ -292,10 +291,12 @@ struct EmptyHomeCard: View {
 // MARK: - Fila de canción
 
 struct TrackRow: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
     let track: Track
     let list: [Track]
+    @State private var showEdit = false
 
     var body: some View {
         let isCurrent = player.current?.id == track.id
@@ -307,13 +308,13 @@ struct TrackRow: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(track.title)
                             .font(.inter(19, .semibold)).tracking(-0.5)
-                            .foregroundStyle(isCurrent ? accent : Color.white)
+                            .foregroundStyle(isCurrent ? themes.theme.bright : Color.white)
                             .lineLimit(1)
                         HStack(spacing: 6) {
                             if track.isFavorite {
-                                Image(systemName: "heart.fill")
+                                Image(systemName: "star.fill")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(accent)
+                                    .foregroundStyle(themes.theme.iconColor)
                             }
                             Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
                                 .font(.inter(16, .medium)).tracking(-0.3)
@@ -333,7 +334,16 @@ struct TrackRow: View {
                 }
                 Button { library.toggleFavorite(track) } label: {
                     Label(track.isFavorite ? "Quitar de favoritas" : "Añadir a favoritas",
-                          systemImage: track.isFavorite ? "heart.slash" : "heart")
+                          systemImage: track.isFavorite ? "star.slash" : "star")
+                }
+                Button { player.playNext(track) } label: {
+                    Label("Reproducir a continuación", systemImage: "text.insert")
+                }
+                Button { player.addToQueue(track) } label: {
+                    Label("Añadir al final de la cola", systemImage: "text.append")
+                }
+                Button { showEdit = true } label: {
+                    Label("Editar información", systemImage: "pencil")
                 }
                 Button(role: .destructive) {
                     player.stopIfPlaying(track)
@@ -349,6 +359,7 @@ struct TrackRow: View {
                     .frame(width: 32, height: 44)
             }
         }
+        .sheet(isPresented: $showEdit) { EditTrackSheet(track: track) }
     }
 }
 
@@ -794,6 +805,10 @@ struct NowPlayingView: View {
     @State private var mode: PlayerMode = .artwork
     @State private var dragY: CGFloat = 0
     @State private var showShare = false
+    @State private var showEQ = false
+    @State private var showLyricSearch = false
+    @State private var showLyricsFull = false
+    @State private var showEdit = false
     @StateObject private var volume = VolumeController()
 
     private let muted = Color.white.opacity(0.6)
@@ -848,6 +863,14 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showShare) {
             if let t = player.current { ShareLyricsSheet(track: t) }
         }
+        .sheet(isPresented: $showEdit) {
+            if let t = player.current { EditTrackSheet(track: t) }
+        }
+        .sheet(isPresented: $showEQ) { EqualizerView() }
+        .sheet(isPresented: $showLyricSearch) {
+            if let t = player.current { LyricsSearchSheet(track: t) }
+        }
+        .fullScreenCover(isPresented: $showLyricsFull) { LyricsFullScreen() }
     }
 
     /// Color de fondo tomado de la carátula.
@@ -891,6 +914,9 @@ struct NowPlayingView: View {
                     withAnimation(.easeInOut(duration: 0.3)) { mode = mode == .queue ? .artwork : .queue }
                 }
                 Button("Compartir", systemImage: "square.and.arrow.up") { showShare = true }
+                Button("Editar información", systemImage: "pencil") { showEdit = true }
+                Button("Ecualizador", systemImage: "slider.vertical.3") { showEQ = true }
+                Button("Buscar letra", systemImage: "text.magnifyingglass") { showLyricSearch = true }
                 Button("Cerrar", systemImage: "chevron.down") { dismiss() }
             } label: {
                 Image(systemName: "ellipsis")
@@ -925,12 +951,15 @@ struct NowPlayingView: View {
                     .padding(.horizontal, 23)
                     .padding(.top, 16)
 
-                Text("Seguir reproduciendo")
-                    .font(.inter(24, .bold)).tracking(-0.6)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 23)
-                    .padding(.top, 20)
+                HStack {
+                    Text("Seguir reproduciendo")
+                        .font(.inter(24, .bold)).tracking(-0.6)
+                        .foregroundStyle(.white)
+                    Spacer()
+                    SaveQueueButton()
+                }
+                .padding(.horizontal, 23)
+                .padding(.top, 20)
 
                 QueueList()
                     .frame(maxHeight: .infinity)
@@ -943,6 +972,10 @@ struct NowPlayingView: View {
                 }
                 .padding(.horizontal, 23)
                 .padding(.top, 18)
+
+                LyricsToolbar(onSearch: { showLyricSearch = true }, onFull: { showLyricsFull = true })
+                    .padding(.horizontal, 23)
+                    .padding(.top, 10)
 
                 LyricsPanel(lyrics: lyrics)
                     .padding(.horizontal, 23)
@@ -1069,6 +1102,7 @@ struct NowPlayingView: View {
 }
 
 struct LyricsPanel: View {
+    @AppStorage("lyricsSize") private var size = 32.0
     @EnvironmentObject var player: PlayerService
     @ObservedObject var lyrics: LyricsStore
 
@@ -1085,7 +1119,7 @@ struct LyricsPanel: View {
             } else if let plain = lyrics.plain {
                 ScrollView(showsIndicators: false) {
                     Text(plain)
-                        .font(.inter(26, .bold)).tracking(-0.7)
+                        .font(.inter(size * 0.8, .bold)).tracking(-0.7)
                         .foregroundStyle(Color.white.opacity(0.92))
                         .lineSpacing(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1116,7 +1150,7 @@ struct LyricsPanel: View {
                 VStack(alignment: .leading, spacing: 26) {
                     ForEach(lyrics.lines) { line in
                         Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.inter(32, .bold)).tracking(-1)
+                            .font(.inter(size, .bold)).tracking(-1)
                             .foregroundStyle(line.id == currentIndex ? Color.white : Color.white.opacity(0.33))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(line.id)
@@ -1228,10 +1262,12 @@ struct QueueList: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 6, leading: 23, bottom: 6, trailing: 12))
-                .deleteDisabled(true)
             }
             .onMove { source, destination in
                 player.moveUpNext(from: source, to: destination)
+            }
+            .onDelete { offsets in
+                player.removeUpNext(at: offsets)
             }
         }
         .listStyle(.plain)
@@ -1257,6 +1293,8 @@ struct SettingsView: View {
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var providers: ProviderStore
     @EnvironmentObject var themes: ThemeStore
+    @EnvironmentObject var eq: EQStore
+    @State private var showEQ = false
     var embedded = false
 
     var body: some View {
@@ -1289,6 +1327,16 @@ struct SettingsView: View {
                             }
                             .buttonStyle(PressScaleStyle())
                         }
+
+                        SettingsCard {
+                            Button { showEQ = true } label: {
+                                SettingsRow(icon: "slider.vertical.3", title: "Ecualizador",
+                                            subtitle: eq.enabled ? eq.presetName : "Apagado",
+                                            chevron: true)
+                            }
+                            .buttonStyle(PressScaleStyle())
+                        }
+                        .sheet(isPresented: $showEQ) { EqualizerView() }
 
                         SettingsCard {
                             Text("Tema")
@@ -1351,9 +1399,9 @@ struct SettingsView: View {
                             SettingsRow(icon: "person.fill", title: "Desarrollado por",
                                         subtitle: "Juan Miguel Ortiz Morales")
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
-                                        subtitle: "55 62 42 07")
+                                        subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN 2.5")
+                                        subtitle: "JYVEN 2.6")
                         }
 
                         BottomSpacer()
@@ -1378,6 +1426,7 @@ struct SettingsCard<Content: View>: View {
 }
 
 struct SettingsRow: View {
+    @EnvironmentObject var themes: ThemeStore
     let icon: String
     let title: String
     let subtitle: String
@@ -1387,7 +1436,7 @@ struct SettingsRow: View {
         HStack(spacing: 16) {
             Image(systemName: icon)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(accent)
+                .foregroundStyle(themes.theme.iconColor)
                 .frame(width: 44, height: 44)
                 .background(Color.white.opacity(0.08), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
@@ -1404,5 +1453,260 @@ struct SettingsRow: View {
                 Image(systemName: "chevron.right").foregroundStyle(Palette.secondaryText)
             }
         }
+    }
+}
+
+// MARK: - Cola: guardar como playlist
+
+struct SaveQueueButton: View {
+    @EnvironmentObject var player: PlayerService
+    @EnvironmentObject var playlists: PlaylistStore
+    @State private var asking = false
+    @State private var name = ""
+
+    var body: some View {
+        Button {
+            name = "Mi cola"
+            asking = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "text.badge.plus")
+                Text("Guardar")
+            }
+            .font(.inter(15, .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14).frame(height: 38)
+            .background(Color.white.opacity(0.16), in: Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+        .alert("Guardar cola como playlist", isPresented: $asking) {
+            TextField("Nombre", text: $name)
+            Button("Guardar") {
+                let clean = name.trimmingCharacters(in: .whitespaces)
+                let ids = ([player.current].compactMap { $0 } + player.upNext).map { $0.id }
+                playlists.add(Playlist(name: clean.isEmpty ? "Mi cola" : clean, trackIDs: ids, pending: []))
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Se guardará la canción actual y las que siguen.")
+        }
+    }
+}
+
+// MARK: - Letra: herramientas, pantalla completa y búsqueda manual
+
+struct LyricsToolbar: View {
+    @AppStorage("lyricsSize") private var size = 32.0
+    let onSearch: () -> Void
+    let onFull: () -> Void
+
+    private func pill(_ icon: String, _ text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+            Text(text).font(.inter(14, .semibold))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14).frame(height: 38)
+        .background(Color.white.opacity(0.16), in: Capsule())
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Picker("Tamaño del texto", selection: $size) {
+                    Text("Pequeño").tag(24.0)
+                    Text("Mediano").tag(32.0)
+                    Text("Grande").tag(40.0)
+                    Text("Enorme").tag(48.0)
+                }
+            } label: {
+                pill("textformat.size", "Tamaño")
+            }
+            Button(action: onSearch) { pill("magnifyingglass", "Buscar") }
+                .buttonStyle(PressScaleStyle())
+            Button(action: onFull) { pill("arrow.up.left.and.arrow.down.right", "Completa") }
+                .buttonStyle(PressScaleStyle())
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Letra a pantalla completa con controles mínimos.
+struct LyricsFullScreen: View {
+    @EnvironmentObject var player: PlayerService
+    @EnvironmentObject var lyrics: LyricsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var tint: Color = Palette.glow
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            LinearGradient(
+                stops: [.init(color: tint, location: 0),
+                        .init(color: tint.opacity(0.6), location: 0.5),
+                        .init(color: Color.black, location: 1)],
+                startPoint: .top, endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    if let t = player.current {
+                        ArtworkView(track: t, size: 52, radius: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.title).font(.inter(18, .semibold)).foregroundStyle(.white).lineLimit(1)
+                            Text(t.artist.isEmpty ? "Artista desconocido" : t.artist)
+                                .font(.inter(15)).foregroundStyle(Color.white.opacity(0.7)).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.white.opacity(0.18), in: Circle())
+                    }
+                    .buttonStyle(PressScaleStyle())
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 16)
+
+                LyricsPanel(lyrics: lyrics)
+                    .padding(.horizontal, 26)
+                    .frame(maxHeight: .infinity)
+
+                HStack(spacing: 46) {
+                    Button { player.previous() } label: {
+                        Image(systemName: "backward.fill").font(.system(size: 30))
+                    }
+                    Button { player.toggle() } label: {
+                        PlayPauseIcon(isPlaying: player.isPlaying, size: 40)
+                    }
+                    Button { player.next() } label: {
+                        Image(systemName: "forward.fill").font(.system(size: 30))
+                    }
+                }
+                .foregroundStyle(.white)
+                .buttonStyle(PressScaleStyle())
+                .padding(.bottom, 34)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task(id: player.current?.id) {
+            guard let t = player.current else { return }
+            if let img = await ArtworkCache.shared.image(for: t, size: 60), let c = img.coverTint() {
+                tint = Color(c)
+            } else {
+                tint = fallbackTint(for: t)
+            }
+        }
+    }
+}
+
+/// Búsqueda manual de la letra en LRCLIB.
+struct LyricsSearchSheet: View {
+    @EnvironmentObject var lyrics: LyricsStore
+    @EnvironmentObject var themes: ThemeStore
+    @Environment(\.dismiss) private var dismiss
+    let track: Track
+
+    @State private var title = ""
+    @State private var artist = ""
+    @State private var results: [LyricCandidate] = []
+    @State private var loading = false
+    @State private var searched = false
+
+    var body: some View {
+        ZStack {
+            Color(white: 0.09).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Buscar letra")
+                        .font(.inter(28, .bold)).tracking(-1).foregroundStyle(.white)
+                    Spacer()
+                    RoundIconButton(systemName: "xmark", size: 44) { dismiss() }
+                }
+                .padding(.top, 20)
+
+                field("Título", text: $title)
+                field("Artista", text: $artist)
+
+                Button { Task { await search() } } label: {
+                    Text("Buscar")
+                        .font(.inter(18, .bold)).foregroundStyle(.black)
+                        .frame(maxWidth: .infinity).frame(height: 52)
+                        .background(themes.theme.bright, in: Capsule())
+                }
+                .buttonStyle(PressScaleStyle())
+
+                if loading {
+                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 10)
+                } else if searched && results.isEmpty {
+                    Text("No encontré letras con esos datos. Prueba con otro título o sin el artista.")
+                        .font(.inter(16)).foregroundStyle(Palette.secondaryText)
+                }
+
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(results) { r in
+                            Button {
+                                lyrics.saveCustom(r.synced ?? r.plain ?? "", for: track)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(r.title).font(.inter(17, .semibold)).foregroundStyle(.white).lineLimit(1)
+                                        Text(r.artist).font(.inter(14)).foregroundStyle(Palette.secondaryText).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 8)
+                                    VStack(alignment: .trailing, spacing: 3) {
+                                        if r.synced != nil {
+                                            Text("Sincronizada").font(.inter(12, .bold)).foregroundStyle(themes.theme.bright)
+                                        }
+                                        if r.duration > 0 {
+                                            Text(String(format: "%d:%02d", Int(r.duration) / 60, Int(r.duration) % 60))
+                                                .font(.inter(13)).foregroundStyle(Palette.secondaryText)
+                                        }
+                                    }
+                                }
+                                .padding(14)
+                                .background(Color.white.opacity(0.07),
+                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            }
+                            .buttonStyle(PressScaleStyle(scale: 0.97))
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 22)
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .onAppear {
+            if title.isEmpty && artist.isEmpty {
+                title = track.title
+                artist = track.primaryArtist == "Artista desconocido" ? "" : track.primaryArtist
+                Task { await search() }
+            }
+        }
+    }
+
+    private func field(_ label: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.inter(14, .semibold)).foregroundStyle(Palette.secondaryText)
+            TextField("", text: text)
+                .font(.inter(17)).foregroundStyle(.white)
+                .padding(.horizontal, 14).frame(height: 48)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private func search() async {
+        loading = true
+        results = await lyrics.candidates(title: title, artist: artist)
+        loading = false
+        searched = true
     }
 }

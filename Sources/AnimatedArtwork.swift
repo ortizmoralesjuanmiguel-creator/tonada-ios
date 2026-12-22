@@ -14,6 +14,14 @@ final class AnimatedArtMaker: @unchecked Sendable {
         return base
     }()
 
+    /// Borra los vídeos guardados de una canción (cuando cambia su carátula).
+    static func purge(_ id: UUID) {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for f in files where f.hasPrefix(id.uuidString) {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
+        }
+    }
+
     static func size(tall: Bool) -> (w: Int, h: Int) { tall ? (720, 960) : (720, 720) }
 
     private static let loopSeconds = 10.0

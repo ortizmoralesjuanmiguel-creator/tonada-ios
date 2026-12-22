@@ -97,8 +97,17 @@ enum ShareRenderer {
     }
 
     /// Dibuja un fotograma. `t` es el segundo dentro del trozo; con nil se ve toda la letra encendida.
+    static func lineAlpha(_ card: ShareCard, _ i: Int, _ t: Double?) -> CGFloat {
+        guard let t, i < card.starts.count else { return 1 }
+        let a = card.starts[i], b = card.ends[i]
+        if t < a { return 0.32 }
+        if t < b { return 0.32 + 0.68 * CGFloat(min(1, (t - a) / 0.3)) }
+        return 0.6
+    }
+
     static func draw(_ card: ShareCard, bg: CGImage, layout: Layout, t: Double?,
-                     into ctx: CGContext, W: CGFloat, H: CGFloat) {
+                     into ctx: CGContext, W: CGFloat, H: CGFloat,
+                     withLines: Bool = true, withBar: Bool = true) {
         let s = W / 720
         ctx.saveGState()
         ctx.translateBy(x: 0, y: H)
@@ -134,22 +143,13 @@ enum ShareRenderer {
         let wrap = paragraph(.byWordWrapping)
         var y = layout.top
         for (i, text) in card.lines.enumerated() {
-            var alpha: CGFloat = 1
-            if let t, i < card.starts.count {
-                let a = card.starts[i], b = card.ends[i]
-                if t < a {
-                    alpha = 0.32
-                } else if t < b {
-                    alpha = 0.32 + 0.68 * CGFloat(min(1, (t - a) / 0.3))
-                } else {
-                    alpha = 0.6
-                }
+            if withLines {
+                (text as NSString).draw(
+                    in: CGRect(x: 56 * s, y: y, width: layout.maxW, height: layout.heights[i]),
+                    withAttributes: [.font: layout.font,
+                                     .foregroundColor: UIColor.white.withAlphaComponent(lineAlpha(card, i, t)),
+                                     .paragraphStyle: wrap])
             }
-            (text as NSString).draw(
-                in: CGRect(x: 56 * s, y: y, width: layout.maxW, height: layout.heights[i]),
-                withAttributes: [.font: layout.font,
-                                 .foregroundColor: UIColor.white.withAlphaComponent(alpha),
-                                 .paragraphStyle: wrap])
             y += layout.heights[i] + layout.gap
         }
 
@@ -157,7 +157,7 @@ enum ShareRenderer {
         ("♪  JYVEN" as NSString).draw(
             at: CGPoint(x: 56 * s, y: H - 150 * s),
             withAttributes: [.font: font(30 * s), .foregroundColor: UIColor.white.withAlphaComponent(0.75)])
-        if let t, card.duration > 0 {
+        if withBar, let t, card.duration > 0 {
             let barY = H - 90 * s
             let full = W - 112 * s
             UIColor.white.withAlphaComponent(0.2).setFill()
@@ -193,21 +193,60 @@ enum ShareRenderer {
         return url
     }
 
-    /// Crea el vídeo mudo con la letra animada (0 a 60 % del progreso).
+    /// Una línea de letra ya dibujada (blanco sobre transparente), para reutilizarla en cada fotograma.
+    private static func renderLine(_ text: String, layout: Layout, scale: CGFloat) -> CGImage? {
+        let w = Int(ceil(layout.maxW)), h = Int(ceil(layout.heights.max() ?? 0)) + 4
+        _ = scale
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(ctx)
+        (text as NSString).draw(
+            in: CGRect(x: 0, y: 0, width: layout.maxW, height: CGFloat(h)),
+            withAttributes: [.font: layout.font, .foregroundColor: UIColor.white,
+                             .paragraphStyle: paragraph(.byWordWrapping)])
+        UIGraphicsPopContext()
+        return ctx.makeImage()
+    }
+
+    /// Crea el vídeo mudo con la letra animada. Lo pesado (fondo, textos) se dibuja una sola vez
+    /// y cada fotograma solo junta esas piezas, por eso es muy rápido.
     private static func writeSilent(_ card: ShareCard, flag: CancelFlag,
                                     progress: @escaping @Sendable (Double) -> Void) -> URL? {
-        let w = 720, h = 1280, fps = 24
+        let w = 720, h = 1280, fps = 15
+        let W = CGFloat(w), H = CGFloat(h), s = W / 720
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JYVEN-silent.mp4")
         try? FileManager.default.removeItem(at: url)
         guard let bg = background(cover: card.cover),
               let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
-        let lay = layout(card, W: CGFloat(w))
+        let lay = layout(card, W: W)
+
+        // Capa fija: fondo, cabecera y marca.
+        guard let baseCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo) else { return nil }
+        draw(card, bg: bg, layout: lay, t: nil, into: baseCtx, W: W, H: H, withLines: false, withBar: false)
+        guard let base = baseCtx.makeImage() else { return nil }
+
+        // Una imagen por cada línea de la letra y su posición.
+        var lineImages: [CGImage] = []
+        var lineRects: [CGRect] = []
+        var y = lay.top
+        for (i, text) in card.lines.enumerated() {
+            guard let img = renderLine(text, layout: lay, scale: s) else { return nil }
+            lineImages.append(img)
+            // Posición en coordenadas de CoreGraphics (origen abajo a la izquierda).
+            lineRects.append(CGRect(x: 56 * s, y: H - y - CGFloat(img.height),
+                                    width: CGFloat(img.width), height: CGFloat(img.height)))
+            y += lay.heights[i] + lay.gap
+        }
 
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: w,
             AVVideoHeightKey: h,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 4_000_000]
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_500_000,
+                                              AVVideoExpectedSourceFrameRateKey: fps]
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
@@ -222,13 +261,15 @@ enum ShareRenderer {
         guard writer.startWriting() else { return nil }
         writer.startSession(atSourceTime: .zero)
 
+        let barFull = W - 112 * s
+        let barY = 84 * s          // desde abajo
         let total = max(1, Int(ceil(card.duration * Double(fps))))
         for i in 0..<total {
             if flag.value {
                 writer.cancelWriting()
                 return nil
             }
-            while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.004) }
+            while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.002) }
             guard let pool = adaptor.pixelBufferPool else { return nil }
             var pixelBuffer: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBuffer)
@@ -242,12 +283,30 @@ enum ShareRenderer {
                 CVPixelBufferUnlockBaseAddress(buffer, [])
                 return nil
             }
-            draw(card, bg: bg, layout: lay, t: Double(i) / Double(fps),
-                 into: ctx, W: CGFloat(w), H: CGFloat(h))
+            let t = Double(i) / Double(fps)
+            ctx.interpolationQuality = .low
+            ctx.draw(base, in: CGRect(x: 0, y: 0, width: W, height: H))
+            for (k, img) in lineImages.enumerated() {
+                ctx.setAlpha(lineAlpha(card, k, t))
+                ctx.draw(img, in: lineRects[k])
+            }
+            ctx.setAlpha(1)
+            // Barra de progreso.
+            let track = CGPath(roundedRect: CGRect(x: 56 * s, y: barY, width: barFull, height: 6 * s),
+                               cornerWidth: 3 * s, cornerHeight: 3 * s, transform: nil)
+            ctx.setFillColor(UIColor.white.withAlphaComponent(0.2).cgColor)
+            ctx.addPath(track)
+            ctx.fillPath()
+            let p = CGFloat(min(1, max(0, t / card.duration)))
+            let fill = CGPath(roundedRect: CGRect(x: 56 * s, y: barY, width: max(6 * s, barFull * p), height: 6 * s),
+                              cornerWidth: 3 * s, cornerHeight: 3 * s, transform: nil)
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.addPath(fill)
+            ctx.fillPath()
             CVPixelBufferUnlockBaseAddress(buffer, [])
 
             adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(i), timescale: Int32(fps)))
-            if i % 6 == 0 { progress(0.6 * Double(i) / Double(total)) }
+            if i % 5 == 0 { progress(0.9 * Double(i) / Double(total)) }
         }
 
         input.markAsFinished()
@@ -257,16 +316,47 @@ enum ShareRenderer {
         return writer.status == .completed ? url : nil
     }
 
-    /// Vídeo final: letra animada + el trozo de la canción (60 a 100 % del progreso).
+    /// Recorta el trozo de la canción (con un pequeño fade al final). Es corto y rápido.
+    private static func trimAudio(_ audio: URL, startAt: Double, duration: Double) async -> URL? {
+        let asset = AVURLAsset(url: audio)
+        let out = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JYVEN-clip.m4a")
+        try? FileManager.default.removeItem(at: out)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            return nil
+        }
+        session.outputURL = out
+        session.outputFileType = .m4a
+        session.timeRange = CMTimeRange(start: CMTime(seconds: startAt, preferredTimescale: 600),
+                                        duration: CMTime(seconds: duration, preferredTimescale: 600))
+        if let src = try? await asset.loadTracks(withMediaType: .audio).first {
+            let fade = AVMutableAudioMixInputParameters(track: src)
+            let fadeLen = min(0.6, duration)
+            fade.setVolumeRamp(
+                fromStartVolume: 1, toEndVolume: 0,
+                timeRange: CMTimeRange(start: CMTime(seconds: startAt + duration - fadeLen, preferredTimescale: 600),
+                                       duration: CMTime(seconds: fadeLen, preferredTimescale: 600)))
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = [fade]
+            session.audioMix = mix
+        }
+        await session.export()
+        return session.status == .completed ? out : nil
+    }
+
+    /// Vídeo final: letra animada + el trozo de la canción.
     static func makeVideo(_ card: ShareCard, audio: URL, startAt: Double, flag: CancelFlag,
                           progress: @escaping @Sendable (Double) -> Void) async -> URL? {
+        // El vídeo y el audio se preparan a la vez.
+        async let clip = trimAudio(audio, startAt: startAt, duration: card.duration)
         let silent = await Task.detached(priority: .userInitiated) {
             writeSilent(card, flag: flag, progress: progress)
         }.value
-        guard let silent, !flag.value else { return nil }
+        let clipURL = await clip
+        guard let silent, let clipURL, !flag.value else { return nil }
+        progress(0.92)
 
         let vAsset = AVURLAsset(url: silent)
-        let aAsset = AVURLAsset(url: audio)
+        let aAsset = AVURLAsset(url: clipURL)
         guard let vSrc = try? await vAsset.loadTracks(withMediaType: .video).first,
               let aSrc = try? await aAsset.loadTracks(withMediaType: .audio).first else { return nil }
 
@@ -277,38 +367,26 @@ enum ShareRenderer {
         let dur = CMTime(seconds: card.duration, preferredTimescale: 600)
         do {
             try vComp.insertTimeRange(CMTimeRange(start: .zero, duration: dur), of: vSrc, at: .zero)
-            try aComp.insertTimeRange(
-                CMTimeRange(start: CMTime(seconds: startAt, preferredTimescale: 600), duration: dur),
-                of: aSrc, at: .zero)
+            let audioLen = min(dur, (try? await aAsset.load(.duration)) ?? dur)
+            try aComp.insertTimeRange(CMTimeRange(start: .zero, duration: audioLen), of: aSrc, at: .zero)
         } catch { return nil }
 
-        let fade = AVMutableAudioMixInputParameters(track: aComp)
-        fade.setVolumeRamp(
-            fromStartVolume: 1, toEndVolume: 0,
-            timeRange: CMTimeRange(start: CMTime(seconds: max(0, card.duration - 0.6), preferredTimescale: 600),
-                                   duration: CMTime(seconds: min(0.6, card.duration), preferredTimescale: 600)))
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = [fade]
-
         let out = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JYVEN-video.mp4")
-        try? FileManager.default.removeItem(at: out)
-        guard let session = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetHighestQuality) else {
-            return nil
-        }
-        session.outputURL = out
-        session.outputFileType = .mp4
-        session.audioMix = mix
-
-        let poll = Task {
-            while !Task.isCancelled {
-                progress(0.6 + 0.4 * Double(session.progress))
-                try? await Task.sleep(nanoseconds: 200_000_000)
+        // Sin recodificar: solo se unen el video y el audio ya preparados.
+        for preset in [AVAssetExportPresetPassthrough, AVAssetExportPresetHighestQuality] {
+            try? FileManager.default.removeItem(at: out)
+            guard let session = AVAssetExportSession(asset: comp, presetName: preset) else { continue }
+            session.outputURL = out
+            session.outputFileType = .mp4
+            await session.export()
+            if session.status == .completed && !flag.value {
+                try? FileManager.default.removeItem(at: silent)
+                try? FileManager.default.removeItem(at: clipURL)
+                progress(1)
+                return out
             }
         }
-        await session.export()
-        poll.cancel()
-        try? FileManager.default.removeItem(at: silent)
-        return session.status == .completed && !flag.value ? out : nil
+        return nil
     }
 }
 
@@ -480,6 +558,7 @@ struct ActivityView: UIViewControllerRepresentable {
 }
 
 struct ShareLyricsSheet: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var lyrics: LyricsStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: ShareModel
@@ -532,7 +611,7 @@ struct ShareLyricsSheet: View {
             Capsule().fill(Color.white.opacity(0.12)).frame(height: 5)
                 .overlay(alignment: .leading) {
                     GeometryReader { g in
-                        Capsule().fill(accent)
+                        Capsule().fill(themes.theme.bright)
                             .frame(width: g.size.width * CGFloat(min(1, Double(model.wordCount) / Double(model.maxWords))))
                     }
                 }
@@ -556,7 +635,7 @@ struct ShareLyricsSheet: View {
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 16).padding(.vertical, 14)
-                                    .background(on ? accent : Color.white.opacity(0.07),
+                                    .background(on ? themes.theme.bright : Color.white.opacity(0.07),
                                                 in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
                             .buttonStyle(PressScaleStyle(scale: 0.97))

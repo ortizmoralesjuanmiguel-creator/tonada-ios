@@ -76,6 +76,8 @@ final class PlayerService: ObservableObject {
         crossfade = d.bool(forKey: "playerCrossfade")
         attachObserver()
         setupRemoteCommands()
+        activateSession()
+        observeInterruptions()
         coverObserver = NotificationCenter.default.addObserver(
             forName: .coverUpdated, object: nil, queue: .main
         ) { [weak self] _ in
@@ -142,6 +144,29 @@ final class PlayerService: ObservableObject {
         var up = upNext
         up.move(fromOffsets: source, toOffset: destination)
         queue = Array(queue.prefix(i + 1)) + up
+    }
+
+    /// Pone la canción justo después de la que suena.
+    func playNext(_ track: Track) {
+        guard let i = index, current != nil else { play(track, in: [track]); return }
+        queue.insert(track, at: i + 1)
+        if shuffle { originalQueue.append(track) }
+    }
+
+    /// Añade la canción al final de la cola.
+    func addToQueue(_ track: Track) {
+        guard current != nil else { play(track, in: [track]); return }
+        queue.append(track)
+        if shuffle { originalQueue.append(track) }
+    }
+
+    func removeUpNext(at offsets: IndexSet) {
+        guard let i = index else { return }
+        var up = upNext
+        let removed = offsets.compactMap { up.indices.contains($0) ? up[$0].id : nil }
+        up.remove(atOffsets: offsets)
+        queue = Array(queue.prefix(i + 1)) + up
+        if shuffle { originalQueue.removeAll { removed.contains($0.id) } }
     }
 
     func jumpToUpNext(_ offset: Int) {
@@ -304,7 +329,18 @@ final class PlayerService: ObservableObject {
         guard let track = current else { return }
         activateSession()
 
-        let item = AVPlayerItem(url: track.url)
+        let item = AVPlayerItem(url: playableURL(for: track))
+        EQTap.attach(to: item)
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            Task { @MainActor in
+                guard let self, self.current?.id == track.id else { return }
+                self.player.pause()
+                self.isPlaying = false
+                self.updateNowPlaying()
+                self.failedTrack = track
+            }
+        }
         if crossfade && isPlaying && !crossfading {
             let outgoing = player
             let incoming = AVPlayer()
@@ -371,10 +407,80 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    private var wasPlayingBeforeInterruption = false
+    private var statusObserver: NSKeyValueObservation?
+    @Published private(set) var failedTrack: Track?
+
+    func clearFailure() { failedTrack = nil }
+
+    /// Si el contenido del archivo no coincide con su extensión (por ejemplo un MP3 guardado como .m4a),
+    /// iOS no lo reproduce. En ese caso se prepara una copia con la extensión correcta.
+    private func playableURL(for track: Track) -> URL {
+        let url = track.url
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return url }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 12), head.count >= 8 else { return url }
+        let b = [UInt8](head)
+        var kind: String?
+        if b[0] == 0x49, b[1] == 0x44, b[2] == 0x33 { kind = "mp3" }
+        else if b[0] == 0xFF, (b[1] & 0xE0) == 0xE0 { kind = "mp3" }
+        else if b[4] == 0x66, b[5] == 0x74, b[6] == 0x79, b[7] == 0x70 { kind = "m4a" }
+        else if b[0] == 0x66, b[1] == 0x4C, b[2] == 0x61, b[3] == 0x43 { kind = "flac" }
+        else if b[0] == 0x52, b[1] == 0x49, b[2] == 0x46, b[3] == 0x46 { kind = "wav" }
+        guard let kind else { return url }
+
+        let current = url.pathExtension.lowercased()
+        let same: [String: [String]] = ["mp3": ["mp3"], "m4a": ["m4a", "mp4", "m4b", "aac"],
+                                        "flac": ["flac"], "wav": ["wav", "wave"]]
+        if same[kind]?.contains(current) == true { return url }
+
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Playable", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("\(track.id.uuidString).\(kind)")
+        if !FileManager.default.fileExists(atPath: dest.path) {
+            try? FileManager.default.copyItem(at: url, to: dest)
+        }
+        return FileManager.default.fileExists(atPath: dest.path) ? dest : url
+    }
+
+    /// Si llega una llamada o una alarma, la música se pausa y se reanuda sola al terminar.
+    private func observeInterruptions() {
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let info = note.userInfo,
+                  let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let optionRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            Task { @MainActor in
+                guard let self else { return }
+                if type == .began {
+                    self.wasPlayingBeforeInterruption = self.isPlaying
+                } else if self.wasPlayingBeforeInterruption,
+                          AVAudioSession.InterruptionOptions(rawValue: optionRaw).contains(.shouldResume) {
+                    self.activateSession()
+                    self.resume()
+                }
+            }
+        }
+    }
+
+    /// Cambia los datos de una canción que ya está en la cola (por ejemplo, tras editarla).
+    func refresh(_ track: Track) {
+        for i in queue.indices where queue[i].id == track.id { queue[i] = track }
+        for i in originalQueue.indices where originalQueue[i].id == track.id { originalQueue[i] = track }
+        if current?.id == track.id {
+            updateNowPlaying()
+            Task { await loadArtwork(for: track) }
+        }
+    }
+
     private func activateSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
+        try? session.setCategory(.playback, mode: .default, options: [])
         try? session.setActive(true)
+        UIApplication.shared.beginReceivingRemoteControlEvents()
     }
 
     private func updateNowPlaying() {

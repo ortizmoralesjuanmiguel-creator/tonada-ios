@@ -115,7 +115,9 @@ final class AppleMusicImporter: ObservableObject {
                         .image(at: CGSize(width: 600, height: 600))?
                         .jpegData(compressionQuality: 0.9)
                     let track = library.register(fileName: target.name, title: title,
-                                                 artist: artist, duration: duration, cover: cover)
+                                                 artist: artist, duration: duration, cover: cover,
+                                                 album: item.albumTitle,
+                                                 year: item.releaseDate.map { Calendar.current.component(.year, from: $0) })
                     ids.append(track.id)
                     copied += 1
                     continue
@@ -133,20 +135,14 @@ final class AppleMusicImporter: ObservableObject {
     }
 
     private func export(_ source: URL, to dest: URL) async -> Bool {
-        let asset = AVURLAsset(url: source)
-        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-            return false
-        }
-        session.outputURL = dest
-        session.outputFileType = .m4a
-        await session.export()
-        return session.status == .completed
+        await exportAppleAsset(source, to: dest)
     }
 }
 
 // MARK: - Pantallas
 
 struct PlaylistsScreen: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var store: PlaylistStore
     @EnvironmentObject var library: LibraryStore
     @State private var showImport = false
@@ -165,7 +161,7 @@ struct PlaylistsScreen: View {
                         }
                         .foregroundStyle(.black)
                         .padding(.horizontal, 18).frame(height: 54)
-                        .background(accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(themes.theme.bright, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
                     .buttonStyle(PressScaleStyle())
 
@@ -212,6 +208,7 @@ struct PlaylistsScreen: View {
 }
 
 struct PlaylistDetailScreen: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var store: PlaylistStore
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
@@ -237,7 +234,7 @@ struct PlaylistDetailScreen: View {
                                 }
                                 .foregroundStyle(.black)
                                 .frame(maxWidth: .infinity).frame(height: 50)
-                                .background(accent, in: Capsule())
+                                .background(themes.theme.bright, in: Capsule())
                             }
                             .buttonStyle(PressScaleStyle())
                         }
@@ -300,6 +297,7 @@ struct PlaylistDetailScreen: View {
 }
 
 struct AppleMusicImportSheet: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var store: PlaylistStore
     @StateObject private var importer = AppleMusicImporter()
@@ -329,7 +327,7 @@ struct AppleMusicImportSheet: View {
                     VStack(spacing: 14) {
                         Text("Importando «\(importer.currentName)»…")
                             .font(.inter(18, .semibold)).foregroundStyle(.white)
-                        ProgressView(value: importer.progress).tint(accent)
+                        ProgressView(value: importer.progress).tint(themes.theme.bright)
                         Text("No cierres la app hasta que termine.")
                             .font(.inter(15)).foregroundStyle(Palette.secondaryText)
                     }
@@ -337,7 +335,7 @@ struct AppleMusicImportSheet: View {
                 case .ready:
                     if let s = importer.summary {
                         Text(s)
-                            .font(.inter(16, .semibold)).foregroundStyle(accent)
+                            .font(.inter(16, .semibold)).foregroundStyle(themes.theme.bright)
                     }
                     Text("Elige la playlist que quieres traer. Solo se pueden copiar las canciones que están descargadas en tu iPhone y sin protección.")
                         .font(.inter(15)).foregroundStyle(Palette.secondaryText)
@@ -364,7 +362,7 @@ struct AppleMusicImportSheet: View {
                                         Spacer()
                                         Image(systemName: "arrow.down.circle.fill")
                                             .font(.system(size: 26))
-                                            .foregroundStyle(accent)
+                                            .foregroundStyle(themes.theme.bright)
                                     }
                                     .padding(.horizontal, 16).frame(height: 66)
                                     .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

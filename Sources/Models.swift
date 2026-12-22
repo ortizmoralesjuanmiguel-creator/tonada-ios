@@ -92,6 +92,7 @@ struct Track: Identifiable, Codable, Equatable {
     var album: String?
     var year: Int?
     var albumChecked: Bool?
+    var customCover: Bool?
 
     var url: URL { Storage.musicDir.appendingPathComponent(fileName) }
     var coverURL: URL { Storage.coversDir.appendingPathComponent(id.uuidString + ".jpg") }
@@ -276,13 +277,64 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Registra un archivo que ya está dentro de la carpeta de música.
-    func register(fileName: String, title: String, artist: String, duration: Double, cover: Data?) -> Track {
-        let track = Track(title: title, artist: artist, fileName: fileName,
+    func register(fileName: String, title: String, artist: String, duration: Double, cover: Data?,
+                  album: String? = nil, year: Int? = nil) -> Track {
+        var track = Track(title: title, artist: artist, fileName: fileName,
                           duration: duration, sourceKey: nil)
+        if let album, !album.isEmpty {
+            track.album = album
+            track.year = year
+            track.albumChecked = true
+        }
         if let cover { try? cover.write(to: track.coverURL, options: .atomic) }
         tracks.insert(track, at: 0)
         save()
         return track
+    }
+
+    struct NewTrack {
+        let fileName: String
+        let title: String
+        let artist: String
+        let album: String?
+        let year: Int?
+        let duration: Double
+        let cover: Data?
+    }
+
+    /// Registra muchas canciones de una sola vez (una sola actualización y un solo guardado).
+    @discardableResult
+    func registerBatch(_ items: [NewTrack]) -> [Track] {
+        var added: [Track] = []
+        for n in items {
+            var t = Track(title: n.title, artist: n.artist, fileName: n.fileName,
+                          duration: n.duration, sourceKey: nil)
+            if let a = n.album, !a.isEmpty {
+                t.album = a
+                t.year = n.year
+                t.albumChecked = true
+            }
+            if let c = n.cover { try? c.write(to: t.coverURL, options: .atomic) }
+            added.append(t)
+        }
+        tracks.insert(contentsOf: added.reversed(), at: 0)
+        save()
+        return added
+    }
+
+    /// Cambia los datos de una canción (la edición manual manda sobre lo que se detecte solo).
+    @discardableResult
+    func update(_ id: UUID, title: String, artist: String, album: String?, year: Int?,
+                customCover: Bool) -> Track? {
+        guard let i = tracks.firstIndex(where: { $0.id == id }) else { return nil }
+        tracks[i].title = title
+        tracks[i].artist = artist
+        tracks[i].album = (album?.isEmpty ?? true) ? nil : album
+        tracks[i].year = year
+        tracks[i].albumChecked = true
+        if customCover { tracks[i].customCover = true }
+        save()
+        return tracks[i]
     }
 
     func toggleFavorite(_ track: Track) {
