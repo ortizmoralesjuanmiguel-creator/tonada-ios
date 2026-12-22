@@ -225,6 +225,24 @@ struct BotButton: Identifiable, Equatable {
     var inlineQuery: String? = nil   // botones que lanzan una búsqueda en línea del bot
 }
 
+extension BotMessage {
+    /// Mensajes del bot que no sirven en la app: avisos de estado, contenido no compatible o anuncios.
+    var isNoise: Bool {
+        if audio != nil { return false }
+        if isOutgoing { return true }   // lo que escribes tú
+        let hasAction = buttons.flatMap { $0 }.contains { $0.callbackData != nil || $0.inlineQuery != nil }
+        if hasAction { return false }
+        let t = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        if t.isEmpty { return true }
+        if t.contains("contenido no compatible") { return true }
+        for key in ["buscando", "descargando", "descarga finalizada", "descarga completada",
+                    "enviando", "procesando"] where t.contains(key) {
+            return true
+        }
+        return false
+    }
+}
+
 struct BotMessage: Identifiable, Equatable {
     var id: Int64
     var isOutgoing: Bool

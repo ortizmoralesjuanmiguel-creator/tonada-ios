@@ -204,7 +204,7 @@ struct PlaylistsScreen: View {
         }
         .navigationTitle("Playlists")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Palette.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .sheet(isPresented: $showImport) {
             AppleMusicImportSheet()
         }
@@ -295,7 +295,7 @@ struct PlaylistDetailScreen: View {
         }
         .navigationTitle(playlist?.name ?? "Playlist")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Palette.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
 

@@ -8,6 +8,7 @@ struct TonadaApp: App {
     @StateObject private var playlists = PlaylistStore()
     @StateObject private var lyrics = LyricsStore()
     @StateObject private var searchModel = SearchModel()
+    @StateObject private var themes = ThemeStore()
     @StateObject private var providers = ProviderStore(
         activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
@@ -20,10 +21,14 @@ struct TonadaApp: App {
                 .environmentObject(playlists)
                 .environmentObject(lyrics)
                 .environmentObject(searchModel)
+                .environmentObject(themes)
                 .environmentObject(providers)
                 .tint(accent)
                 .preferredColorScheme(.dark)
-                .task { telegram.start() }
+                .task {
+                    telegram.start()
+                    player.libraryProvider = { [library] in library.tracks }
+                }
                 .alert("Aviso", isPresented: Binding(
                     get: { telegram.errorText != nil },
                     set: { if !$0 { telegram.errorText = nil } }

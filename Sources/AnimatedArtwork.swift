@@ -28,44 +28,73 @@ final class AnimatedArtMaker: @unchecked Sendable {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
-        Self.draw(cg, t: 0, into: ctx, w: w, h: h)
+        Self.draw(cg, t: 0, tall: tall, into: ctx, w: w, h: h)
         guard let out = ctx.makeImage() else { return nil }
         return UIImage(cgImage: out)
     }
 
     /// Devuelve la ruta del vídeo (lo crea la primera vez y lo guarda para después).
     func video(for track: Track, cover: UIImage, tall: Bool) async -> URL? {
-        let name = "\(track.id.uuidString)-\(tall ? "3x4" : "1x1").mp4"
+        let name = "\(track.id.uuidString)-\(tall ? "3x4b" : "1x1").mp4"
         let url = Self.dir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         guard let cg = cover.cgImage else { return nil }
         let (w, h) = Self.size(tall: tall)
         return await Task.detached(priority: .utility) {
-            Self.write(cg, to: url, w: w, h: h)
+            Self.write(cg, to: url, w: w, h: h, tall: tall)
         }.value
     }
 
     // MARK: - Dibujo
 
-    private static func draw(_ cg: CGImage, t: Double, into ctx: CGContext, w: Int, h: Int) {
+    private static func draw(_ cg: CGImage, t: Double, tall: Bool, into ctx: CGContext, w: Int, h: Int) {
         let W = CGFloat(w), H = CGFloat(h)
         let cw = CGFloat(cg.width), ch = CGFloat(cg.height)
         let phase = 2 * Double.pi * t / loopSeconds
-        let zoom = 1.0 + 0.07 * (0.5 - 0.5 * cos(phase))          // de 1.00 a 1.07 y vuelta
-        let fill = max(W / cw, H / ch) * CGFloat(zoom)
-        let dw = cw * fill, dh = ch * fill
-        let ox = dw - W, oy = dh - H
-        let x = -ox / 2 + (ox / 2) * 0.8 * CGFloat(sin(phase))
-        let y = -oy / 2 + (oy / 2) * 0.6 * CGFloat(cos(phase))
+        let zoom = 1.0 + 0.05 * (0.5 - 0.5 * cos(phase))          // de 1.00 a 1.05 y vuelta
         ctx.setFillColor(UIColor.black.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
         ctx.interpolationQuality = .high
-        ctx.draw(cg, in: CGRect(x: x, y: y, width: dw, height: dh))
+
+        if !tall {
+            let fill = max(W / cw, H / ch) * CGFloat(zoom)
+            let dw = cw * fill, dh = ch * fill
+            let ox = dw - W, oy = dh - H
+            let x = -ox / 2 + (ox / 2) * 0.8 * CGFloat(sin(phase))
+            let y = -oy / 2 + (oy / 2) * 0.6 * CGFloat(cos(phase))
+            ctx.draw(cg, in: CGRect(x: x, y: y, width: dw, height: dh))
+            return
+        }
+
+        // Vertical: la carátula ocupa el centro, bien nítida, y arriba y abajo se continúa con su
+        // reflejo. Así la zona que iOS difumina en los bordes cae sobre el reflejo y no sobre la imagen.
+        let fill = max(W / cw, H * 0.82 / ch) * CGFloat(zoom)
+        let dw = cw * fill, dh = ch * fill
+        let ox = max(0, dw - W)
+        let x = -ox / 2 + (ox / 2) * 0.8 * CGFloat(sin(phase))
+        let y = (H - dh) / 2
+        let rect = CGRect(x: x, y: y, width: dw, height: dh)
+
+        ctx.draw(cg, in: rect)
+
+        // Reflejo superior (en coordenadas de CoreGraphics el borde de arriba es y + alto).
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: 2 * (rect.minY + rect.height))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(cg, in: rect)
+        ctx.restoreGState()
+
+        // Reflejo inferior.
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: 2 * rect.minY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(cg, in: rect)
+        ctx.restoreGState()
     }
 
     // MARK: - Vídeo
 
-    private static func write(_ cg: CGImage, to url: URL, w: Int, h: Int) -> URL? {
+    private static func write(_ cg: CGImage, to url: URL, w: Int, h: Int, tall: Bool) -> URL? {
         let tmp = url.deletingLastPathComponent()
             .appendingPathComponent("part-" + url.lastPathComponent)
         try? FileManager.default.removeItem(at: tmp)
@@ -109,7 +138,7 @@ final class AnimatedArtMaker: @unchecked Sendable {
                 CVPixelBufferUnlockBaseAddress(buffer, [])
                 return nil
             }
-            draw(cg, t: Double(i) / Double(fps), into: ctx, w: w, h: h)
+            draw(cg, t: Double(i) / Double(fps), tall: tall, into: ctx, w: w, h: h)
             CVPixelBufferUnlockBaseAddress(buffer, [])
 
             adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(i), timescale: Int32(fps)))
@@ -140,7 +169,7 @@ func makeAnimatedInfo(for track: Track, cover: UIImage) -> [String: Any] {
     if keys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork),
        let preview = AnimatedArtMaker.shared.previewImage(cover: cover, tall: true) {
         info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
-            artworkID: "\(track.id.uuidString)-3x4",
+            artworkID: "\(track.id.uuidString)-3x4b",
             previewImageRequestHandler: { _ in preview },
             videoAssetFileURLRequestHandler: { _ in
                 await AnimatedArtMaker.shared.video(for: track, cover: cover, tall: true)

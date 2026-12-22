@@ -154,7 +154,7 @@ struct MessageCard: View {
     let message: BotMessage
 
     var body: some View {
-        if message.isOutgoing {
+        if message.isOutgoing && message.audio == nil {
             Text("Buscando «\(message.text)»")
                 .font(.inter(15, .medium))
                 .foregroundStyle(Palette.secondaryText)
@@ -355,7 +355,7 @@ struct ProvidersView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Palette.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
     }
 
     private func providerRow(_ name: String) -> some View {

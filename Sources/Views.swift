@@ -17,7 +17,7 @@ struct MainTabs: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Palette.background.ignoresSafeArea()
+            Color.black.ignoresSafeArea()
 
             ZStack {
                 HomeView(goTo: { tab = $0 }).tabLayer(tab == .home)
@@ -43,7 +43,7 @@ struct MainTabs: View {
             if let t = player.current { await lyrics.load(for: t) }
             if let n = player.nextTrack { await lyrics.prefetch(n) }
         }
-        .sheet(isPresented: $showNowPlaying) {
+        .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
     }
@@ -148,14 +148,13 @@ struct HomeView: View {
     @EnvironmentObject var player: PlayerService
     let goTo: (AppTab) -> Void
 
-    private var recent: [Track] { Array(library.tracks.prefix(12)) }
     private var favorites: [Track] { library.tracks.filter { $0.isFavorite } }
 
     var body: some View {
         ZStack {
             Backdrop(glow: true)
             ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
+                LazyVStack(alignment: .leading, spacing: 30) {
                     HStack {
                         Image(systemName: "music.note")
                             .font(.system(size: 28, weight: .bold))
@@ -192,11 +191,14 @@ struct HomeView: View {
                             }
                         }
 
-                        VStack(alignment: .leading, spacing: 18) {
+                        LazyVStack(alignment: .leading, spacing: 18) {
                             Button { goTo(.library) } label: {
                                 HStack {
-                                    SectionTitle(text: "Añadidas recientemente")
+                                    SectionTitle(text: "Tus canciones")
                                     Spacer()
+                                    Text("\(library.tracks.count)")
+                                        .font(.inter(17, .semibold))
+                                        .foregroundStyle(Palette.secondaryText)
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 20, weight: .semibold))
                                         .foregroundStyle(.white.opacity(0.8))
@@ -204,7 +206,7 @@ struct HomeView: View {
                             }
                             .buttonStyle(PressScaleStyle())
 
-                            ForEach(recent) { t in
+                            ForEach(library.tracks) { t in
                                 TrackRow(track: t, list: library.tracks)
                             }
                         }
@@ -410,7 +412,7 @@ struct LibraryView: View {
                         } else {
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 14) {
                                 NavigationLink(value: LibraryDest.songs) {
-                                    StatCard(title: "Canciones", count: library.tracks.count,
+                                    StatCard(title: "Recién añadidas", count: library.tracks.count,
                                              art: library.tracks.first)
                                 }
                                 NavigationLink(value: LibraryDest.favorites) {
@@ -431,11 +433,6 @@ struct LibraryView: View {
                                          art: nil, wide: true)
                             }
                             .buttonStyle(PressScaleStyle())
-                            NavigationLink(value: LibraryDest.recent) {
-                                StatCard(title: "Añadidas recientemente", count: library.tracks.count,
-                                         art: library.tracks.first, wide: true)
-                            }
-                            .buttonStyle(PressScaleStyle())
                         }
 
                         BottomSpacer()
@@ -451,7 +448,7 @@ struct LibraryView: View {
                 case .artist(let name):
                     TrackListScreen(title: name, tracks: tracks(for: dest))
                 case .songs:
-                    TrackListScreen(title: "Canciones", tracks: tracks(for: dest))
+                    TrackListScreen(title: "Recién añadidas", tracks: tracks(for: dest))
                 case .favorites:
                     TrackListScreen(title: "Favoritas", tracks: tracks(for: dest))
                 case .imported:
@@ -560,7 +557,7 @@ struct TrackListScreen: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Palette.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
 
@@ -593,7 +590,7 @@ struct ArtistsView: View {
         }
         .navigationTitle("Artistas")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Palette.background, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
 
@@ -748,8 +745,8 @@ struct NowPlayingView: View {
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
     @State private var tint: Color = Palette.glow
-    @State private var showQueue = false
-    @State private var showLyrics = false
+    @State private var mode: PlayerMode = .artwork
+    @State private var dragY: CGFloat = 0
     @StateObject private var volume = VolumeController()
 
     private let muted = Color.white.opacity(0.6)
@@ -784,10 +781,23 @@ struct NowPlayingView: View {
         .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
             Task { await updateTint() }
         }
-        .sheet(isPresented: $showQueue) {
-            QueueSheet()
-        }
-        .presentationDragIndicator(.hidden)
+        .gesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { value in
+                    // Con letra o cola abiertas, solo se arrastra desde la parte de arriba.
+                    guard mode == .artwork || value.startLocation.y < 180 else { return }
+                    if value.translation.height > 0 { dragY = value.translation.height }
+                }
+                .onEnded { value in
+                    guard dragY > 0 else { return }
+                    if dragY > 130 || value.predictedEndTranslation.height > 450 {
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
+                    }
+                }
+        )
+        .offset(y: dragY)
     }
 
     /// Color de fondo tomado de la carátula.
@@ -824,10 +834,12 @@ struct NowPlayingView: View {
                        systemImage: isFavorite ? "star.slash" : "star") {
                     library.toggleFavorite(track)
                 }
-                Button(showLyrics ? "Ocultar letra" : "Ver letra", systemImage: "quote.bubble") {
-                    withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() }
+                Button(mode == .lyrics ? "Ocultar letra" : "Ver letra", systemImage: "quote.bubble") {
+                    withAnimation(.easeInOut(duration: 0.3)) { mode = mode == .lyrics ? .artwork : .lyrics }
                 }
-                Button("Ver cola", systemImage: "list.bullet") { showQueue = true }
+                Button(mode == .queue ? "Ocultar cola" : "Ver cola", systemImage: "list.bullet") {
+                    withAnimation(.easeInOut(duration: 0.3)) { mode = mode == .queue ? .artwork : .queue }
+                }
                 Button("Cerrar", systemImage: "chevron.down") { dismiss() }
             } label: {
                 Image(systemName: "ellipsis")
@@ -848,7 +860,30 @@ struct NowPlayingView: View {
             Capsule().fill(Color.white.opacity(0.35)).frame(width: 40, height: 5)
                 .padding(.top, 10)
 
-            if showLyrics {
+            if mode == .queue {
+                HStack(spacing: 14) {
+                    ArtworkView(track: track, size: 70, radius: 12)
+                    titleBlock(track, big: false)
+                    Spacer(minLength: 0)
+                    favoriteAndMenu(track, isFavorite: isFavorite)
+                }
+                .padding(.horizontal, 23)
+                .padding(.top, 18)
+
+                QueueChips()
+                    .padding(.horizontal, 23)
+                    .padding(.top, 16)
+
+                Text("Seguir reproduciendo")
+                    .font(.inter(24, .bold)).tracking(-0.6)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 23)
+                    .padding(.top, 20)
+
+                QueueList()
+                    .frame(maxHeight: .infinity)
+            } else if mode == .lyrics {
                 HStack(spacing: 14) {
                     ArtworkView(track: track, size: 56, radius: 8)
                     titleBlock(track, big: false)
@@ -869,7 +904,7 @@ struct NowPlayingView: View {
                     .scaleEffect(player.isPlaying ? 1 : 0.84)
                     .animation(.spring(response: 0.45, dampingFraction: 0.72), value: player.isPlaying)
                     .onTapGesture {
-                        withAnimation(.easeInOut(duration: 0.3)) { showLyrics = true }
+                        withAnimation(.easeInOut(duration: 0.3)) { mode = .lyrics }
                     }
 
                 Spacer(minLength: 22)
@@ -950,14 +985,13 @@ struct NowPlayingView: View {
 
             HStack(spacing: 0) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.3)) { showLyrics.toggle() }
+                    withAnimation(.easeInOut(duration: 0.3)) { mode = mode == .lyrics ? .artwork : .lyrics }
                 } label: {
                     Image(systemName: "quote.bubble")
                         .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(showLyrics ? Color.black : muted)
-                        .frame(width: 50, height: 40)
-                        .background(showLyrics ? Color.white.opacity(0.85) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(mode == .lyrics ? Color.white : muted)
+                        .frame(width: 54, height: 54)
+                        .background(mode == .lyrics ? Color.white.opacity(0.28) : Color.clear, in: Circle())
                 }
                 .buttonStyle(PressScaleStyle())
                 .frame(maxWidth: .infinity)
@@ -965,11 +999,14 @@ struct NowPlayingView: View {
                 RoutePickerButton().frame(width: 34, height: 34)
                     .frame(maxWidth: .infinity)
 
-                Button { showQueue = true } label: {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.3)) { mode = mode == .queue ? .artwork : .queue }
+                } label: {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(muted)
-                        .frame(width: 50, height: 40)
+                        .foregroundStyle(mode == .queue ? Color.white : muted)
+                        .frame(width: 54, height: 54)
+                        .background(mode == .queue ? Color.white.opacity(0.28) : Color.clear, in: Circle())
                 }
                 .buttonStyle(PressScaleStyle())
                 .frame(maxWidth: .infinity)
@@ -1048,24 +1085,117 @@ struct LyricsPanel: View {
     }
 }
 
-struct QueueSheet: View {
+enum PlayerMode {
+    case artwork, lyrics, queue
+}
+
+/// Icono de mezcla entre canciones (dos curvas que se cruzan).
+struct CrossfadeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.15))
+        p.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.85),
+                   control1: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.15),
+                   control2: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.85))
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.85))
+        p.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.15),
+                   control1: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.85),
+                   control2: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.15))
+        return p
+    }
+}
+
+/// Los cuatro botones de arriba de la cola: aleatorio, repetir, infinito y mezcla.
+struct QueueChips: View {
+    @EnvironmentObject var player: PlayerService
+
+    private func chip<Icon: View>(on: Bool, action: @escaping () -> Void,
+                                  @ViewBuilder icon: () -> Icon) -> some View {
+        Button(action: action) {
+            icon()
+                .foregroundStyle(on ? Color.black.opacity(0.72) : Color.white.opacity(0.55))
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background(on ? Color.white.opacity(0.82) : Color.white.opacity(0.16), in: Capsule())
+        }
+        .buttonStyle(PressScaleStyle())
+        .animation(.easeInOut(duration: 0.2), value: on)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            chip(on: player.shuffle) {
+                player.setShuffle(!player.shuffle)
+            } icon: {
+                Image(systemName: "shuffle").font(.system(size: 22, weight: .semibold))
+            }
+            chip(on: player.repeatMode != .off) {
+                player.cycleRepeat()
+            } icon: {
+                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                    .font(.system(size: 22, weight: .semibold))
+            }
+            chip(on: player.autoplay) {
+                player.autoplay.toggle()
+            } icon: {
+                Image(systemName: "infinity").font(.system(size: 22, weight: .semibold))
+            }
+            chip(on: player.crossfade) {
+                player.crossfade.toggle()
+            } icon: {
+                CrossfadeShape()
+                    .stroke(style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                    .frame(width: 26, height: 22)
+            }
+        }
+    }
+}
+
+/// "Seguir reproduciendo": lista de lo que viene, con asas para reordenar.
+struct QueueList: View {
     @EnvironmentObject var player: PlayerService
 
     var body: some View {
-        ZStack {
-            Backdrop()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    SectionTitle(text: "Cola de reproducción")
-                        .padding(.top, 24)
-                    ForEach(player.queue) { t in
-                        TrackRow(track: t, list: player.queue)
+        List {
+            ForEach(Array(player.upNext.enumerated()), id: \.offset) { offset, t in
+                Button { player.jumpToUpNext(offset) } label: {
+                    HStack(spacing: 16) {
+                        ArtworkView(track: t, size: 68, radius: 8)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(t.title)
+                                .font(.inter(20, .regular)).tracking(-0.5)
+                                .foregroundStyle(.white).lineLimit(1)
+                            Text(t.artist.isEmpty ? "Artista desconocido" : t.artist)
+                                .font(.inter(17, .regular)).tracking(-0.3)
+                                .foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 30)
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 6, leading: 23, bottom: 6, trailing: 12))
+                .deleteDisabled(true)
+            }
+            .onMove { source, destination in
+                player.moveUpNext(from: source, to: destination)
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.editMode, .constant(.active))
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.9),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+        )
     }
 }
 
@@ -1075,6 +1205,7 @@ struct SettingsView: View {
     @EnvironmentObject var telegram: TelegramService
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var providers: ProviderStore
+    @EnvironmentObject var themes: ThemeStore
 
     var body: some View {
         NavigationStack {
@@ -1095,6 +1226,39 @@ struct SettingsView: View {
                                             chevron: true)
                             }
                             .buttonStyle(PressScaleStyle())
+                        }
+
+                        SettingsCard {
+                            Text("Tema")
+                                .font(.inter(20, .bold)).tracking(-0.5)
+                                .foregroundStyle(.white)
+                            Text("Elige el color de fondo de la aplicación.")
+                                .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                                .padding(.bottom, 10)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 14)], spacing: 14) {
+                                ForEach(AppTheme.allCases) { option in
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.3)) { themes.theme = option }
+                                    } label: {
+                                        Circle()
+                                            .fill(LinearGradient(colors: [option.color, .black],
+                                                                 startPoint: .top, endPoint: .bottom))
+                                            .frame(width: 48, height: 48)
+                                            .overlay(
+                                                Circle().stroke(Color.white,
+                                                                lineWidth: themes.theme == option ? 3 : 0)
+                                            )
+                                            .overlay(
+                                                Circle().stroke(Color.white.opacity(0.25), lineWidth: 1)
+                                            )
+                                    }
+                                    .buttonStyle(PressScaleStyle())
+                                }
+                            }
+                            Text(themes.theme.name)
+                                .font(.inter(15, .semibold))
+                                .foregroundStyle(Palette.secondaryText)
+                                .padding(.top, 6)
                         }
 
                         SettingsCard {
@@ -1127,7 +1291,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55 62 42 07")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN 1.9")
+                                        subtitle: "JYVEN 2.3")
                         }
 
                         BottomSpacer()

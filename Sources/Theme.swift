@@ -6,11 +6,11 @@ import ImageIO
 // MARK: - Paleta
 
 enum Palette {
-    static let background = Color(red: 0.082, green: 0.043, blue: 0.063)
+    static let background = Color.black
     static let glow = Color(red: 0.27, green: 0.075, blue: 0.13)
-    static let card = Color(red: 0.165, green: 0.102, blue: 0.125)
-    static let field = Color(red: 0.17, green: 0.11, blue: 0.135)
-    static let bar = Color(red: 0.11, green: 0.075, blue: 0.09)
+    static let card = Color.white.opacity(0.09)
+    static let field = Color.white.opacity(0.11)
+    static let bar = Color.black.opacity(0.55)
     static let chip = Color.white.opacity(0.10)
     static let secondaryText = Color.white.opacity(0.55)
 }
@@ -41,21 +41,72 @@ extension Font {
 
 // MARK: - Fondo
 
+// MARK: - Temas
+
+enum AppTheme: String, CaseIterable, Identifiable {
+    case purple, blue, red, green, yellow, black, white
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .purple: return "Morado"
+        case .blue: return "Azul"
+        case .red: return "Rojo"
+        case .green: return "Verde"
+        case .yellow: return "Amarillo"
+        case .black: return "Negro"
+        case .white: return "Blanco"
+        }
+    }
+
+    /// Color de arriba del degradado (abajo siempre llega a negro).
+    var color: Color {
+        switch self {
+        case .purple: return Color(red: 0.45, green: 0.18, blue: 0.68)
+        case .blue: return Color(red: 0.13, green: 0.32, blue: 0.78)
+        case .red: return Color(red: 0.74, green: 0.11, blue: 0.15)
+        case .green: return Color(red: 0.10, green: 0.52, blue: 0.28)
+        case .yellow: return Color(red: 0.80, green: 0.64, blue: 0.08)
+        case .black: return Color(red: 0.20, green: 0.20, blue: 0.22)
+        case .white: return Color(red: 0.66, green: 0.66, blue: 0.70)
+        }
+    }
+}
+
+final class ThemeStore: ObservableObject {
+    @Published var theme: AppTheme {
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "appTheme") }
+    }
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: "appTheme") ?? ""
+        theme = AppTheme(rawValue: saved) ?? .red
+    }
+}
+
+// MARK: - Fondo
+
+/// Fondo de todas las pantallas: el color del tema arriba y negro abajo.
 struct Backdrop: View {
     var glow: Bool = false
+    @EnvironmentObject var themes: ThemeStore
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Palette.background
-            if glow {
-                LinearGradient(
-                    colors: [Palette.glow, Palette.background.opacity(0)],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .frame(height: 420)
-            }
+        ZStack {
+            Color.black
+            LinearGradient(
+                stops: [
+                    .init(color: themes.theme.color, location: 0),
+                    .init(color: themes.theme.color.opacity(0.55), location: 0.3),
+                    .init(color: themes.theme.color.opacity(0.18), location: 0.6),
+                    .init(color: Color.black, location: 1)
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
         }
         .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.35), value: themes.theme)
     }
 }
 

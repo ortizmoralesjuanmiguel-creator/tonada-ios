@@ -186,7 +186,7 @@ struct SearchView: View {
     /// Respuesta del bot desde tu última búsqueda.
     private var thread: [BotMessage] {
         guard let i = telegram.messages.lastIndex(where: { $0.isOutgoing }) else { return [] }
-        return Array(telegram.messages[i...])
+        return telegram.messages[i...].filter { !$0.isNoise }
     }
 
     private var availableModes: [(SearchMode, String)] {
@@ -296,8 +296,16 @@ struct SearchView: View {
                 .buttonStyle(PressScaleStyle())
             }
             if thread.isEmpty {
-                HintCard(title: "Sin respuesta",
-                         text: "El bot no respondió. Prueba otra vez o revisa que lo hayas iniciado en Telegram.")
+                if model.showThread {
+                    HStack(spacing: 12) {
+                        ProgressView().tint(.white)
+                        Text("Esperando al bot…").font(.inter(17, .medium)).foregroundStyle(Palette.secondaryText)
+                    }
+                    .padding(.top, 8)
+                } else {
+                    HintCard(title: "Sin respuesta",
+                             text: "El bot no respondió. Prueba otra vez o revisa que lo hayas iniciado en Telegram.")
+                }
             } else {
                 ForEach(thread) { msg in
                     MessageCard(message: msg)

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import AVFoundation
 import MediaPlayer
 import UIKit
@@ -6,6 +7,10 @@ import UIKit
 /// Se crea fuera del actor principal: iOS pide la imagen desde otro hilo.
 private func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
     MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+}
+
+enum RepeatMode: Int {
+    case off, all, one
 }
 
 @MainActor
@@ -16,8 +21,28 @@ final class PlayerService: ObservableObject {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
 
-    private let player = AVPlayer()
+    @Published var repeatMode: RepeatMode {
+        didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: "playerRepeat") }
+    }
+    @Published var autoplay: Bool {
+        didSet { UserDefaults.standard.set(autoplay, forKey: "playerAutoplay") }
+    }
+    @Published var crossfade: Bool {
+        didSet { UserDefaults.standard.set(crossfade, forKey: "playerCrossfade") }
+    }
+    @Published private(set) var shuffle = false
+
+    /// La biblioteca completa: se usa para seguir con canciones cuando se acaba la cola.
+    var libraryProvider: (() -> [Track])?
+
+    private var player = AVPlayer()
+    private var observedPlayer: AVPlayer?
     private var timeObserver: Any?
+    private var originalQueue: [Track] = []
+    private var crossfading = false
+    private var fadeTimer: Timer?
+    private var fadeOutgoing: AVPlayer?
+    private let fadeSeconds = 6.0
     private var endObserver: NSObjectProtocol?
     private var seekToken = 0
     private var isSeeking = false
@@ -36,14 +61,17 @@ final class PlayerService: ObservableObject {
         return queue[(i + 1) % queue.count]
     }
 
+    var upNext: [Track] {
+        guard let i = index, i + 1 < queue.count else { return [] }
+        return Array(queue[(i + 1)...])
+    }
+
     init() {
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            let seconds = time.seconds
-            Task { @MainActor in self?.tick(seconds) }
-        }
+        let d = UserDefaults.standard
+        repeatMode = RepeatMode(rawValue: d.integer(forKey: "playerRepeat")) ?? .off
+        autoplay = d.bool(forKey: "playerAutoplay")
+        crossfade = d.bool(forKey: "playerCrossfade")
+        attachObserver()
         setupRemoteCommands()
         coverObserver = NotificationCenter.default.addObserver(
             forName: .coverUpdated, object: nil, queue: .main
@@ -55,11 +83,67 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    /// Mueve el observador de tiempo al reproductor que está sonando.
+    private func attachObserver() {
+        if let token = timeObserver { observedPlayer?.removeTimeObserver(token) }
+        observedPlayer = player
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            let seconds = time.seconds
+            Task { @MainActor in self?.tick(seconds) }
+        }
+    }
+
     // MARK: - Control
 
     func play(_ track: Track, in list: [Track]) {
         queue = list
         index = list.firstIndex(of: track) ?? 0
+        originalQueue = shuffle ? list : []
+        if shuffle, let i = index {
+            queue = Array(list[...i]) + Array(list[(i + 1)...]).shuffled()
+        }
+        startCurrent()
+    }
+
+    func setShuffle(_ on: Bool) {
+        guard on != shuffle else { return }
+        shuffle = on
+        guard let i = index, queue.indices.contains(i) else { return }
+        if on {
+            originalQueue = queue
+            queue = Array(queue[...i]) + Array(queue[(i + 1)...]).shuffled()
+        } else {
+            let cur = queue[i]
+            if !originalQueue.isEmpty {
+                queue = originalQueue
+                index = queue.firstIndex(of: cur) ?? 0
+            }
+            originalQueue = []
+        }
+    }
+
+    func cycleRepeat() {
+        switch repeatMode {
+        case .off: repeatMode = .all
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        }
+    }
+
+    /// Reordena "Seguir reproduciendo".
+    func moveUpNext(from source: IndexSet, to destination: Int) {
+        guard let i = index else { return }
+        var up = upNext
+        up.move(fromOffsets: source, toOffset: destination)
+        queue = Array(queue.prefix(i + 1)) + up
+    }
+
+    func jumpToUpNext(_ offset: Int) {
+        guard let i = index, i + 1 + offset < queue.count else { return }
+        index = i + 1 + offset
         startCurrent()
     }
 
@@ -72,11 +156,13 @@ final class PlayerService: ObservableObject {
         guard current != nil else { return }
         activateSession()
         player.play()
+        if crossfading { fadeOutgoing?.play() }
         isPlaying = true
         updateNowPlaying()
     }
 
     func pause() {
+        fadeOutgoing?.pause()
         player.pause()
         isPlaying = false
         updateNowPlaying()
@@ -116,6 +202,7 @@ final class PlayerService: ObservableObject {
 
     func stopIfPlaying(_ track: Track) {
         guard current?.id == track.id else { return }
+        cancelFade()
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue.removeAll { $0.id == track.id }
@@ -126,18 +213,113 @@ final class PlayerService: ObservableObject {
 
     // MARK: - Interno
 
-    private func startCurrent() {
+    /// Avance automático al terminar una canción (o al empezar la mezcla).
+    private func advanceAuto(crossfade: Bool) {
+        guard let i = index, !queue.isEmpty else { return }
+        if repeatMode == .one {
+            startCurrent()
+            return
+        }
+        if i + 1 < queue.count {
+            index = i + 1
+            startCurrent(crossfade: crossfade)
+            return
+        }
+        if autoplay, extendQueueFromLibrary() {
+            index = i + 1
+            startCurrent(crossfade: crossfade)
+            return
+        }
+        if repeatMode == .all {
+            index = 0
+            startCurrent(crossfade: crossfade)
+            return
+        }
+        // Se acabó la cola.
+        pause()
+        seek(to: 0)
+    }
+
+    private var canAutoAdvance: Bool {
+        guard let i = index else { return false }
+        if i + 1 < queue.count { return true }
+        if repeatMode == .all { return true }
+        if autoplay, let lib = libraryProvider?(), lib.count > 1 { return true }
+        return false
+    }
+
+    /// Añade canciones al azar de la biblioteca cuando la cola se acaba (modo infinito).
+    private func extendQueueFromLibrary() -> Bool {
+        guard let lib = libraryProvider?(), lib.count > 1 else { return false }
+        let inQueue = Set(queue.map { $0.id })
+        var pool = lib.filter { !inQueue.contains($0.id) }
+        if pool.isEmpty { pool = lib.filter { $0.id != current?.id } }
+        let more = Array(pool.shuffled().prefix(20))
+        guard !more.isEmpty else { return false }
+        queue += more
+        if shuffle { originalQueue += more }
+        return true
+    }
+
+    private func cancelFade() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        if let out = fadeOutgoing {
+            out.pause()
+            out.replaceCurrentItem(with: nil)
+        }
+        fadeOutgoing = nil
+        crossfading = false
+        player.volume = 1
+    }
+
+    private func runFade(outgoing: AVPlayer, incoming: AVPlayer) {
+        crossfading = true
+        fadeOutgoing = outgoing
+        let start = Date()
+        let total = fadeSeconds
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            let progress = min(1, Date().timeIntervalSince(start) / total)
+            outgoing.volume = Float(1 - progress)
+            incoming.volume = Float(progress)
+            if progress >= 1 {
+                timer.invalidate()
+                Task { @MainActor in
+                    guard let self, self.fadeOutgoing === outgoing else { return }
+                    outgoing.pause()
+                    outgoing.replaceCurrentItem(with: nil)
+                    self.fadeOutgoing = nil
+                    self.fadeTimer = nil
+                    self.crossfading = false
+                    incoming.volume = 1
+                }
+            }
+        }
+    }
+
+    private func startCurrent(crossfade: Bool = false) {
         guard let track = current else { return }
         activateSession()
 
         let item = AVPlayerItem(url: track.url)
-        player.replaceCurrentItem(with: item)
+        if crossfade && isPlaying && !crossfading {
+            let outgoing = player
+            let incoming = AVPlayer()
+            incoming.volume = 0
+            incoming.replaceCurrentItem(with: item)
+            player = incoming
+            attachObserver()
+            runFade(outgoing: outgoing, incoming: incoming)
+        } else {
+            cancelFade()
+            player.replaceCurrentItem(with: item)
+        }
 
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.next() }
+            Task { @MainActor in self?.advanceAuto(crossfade: false) }
         }
 
         isSeeking = false
@@ -175,6 +357,10 @@ final class PlayerService: ObservableObject {
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, !isSeeking else { return }
         currentTime = seconds
+        if crossfade, !crossfading, isPlaying, repeatMode != .one,
+           duration >= 15, duration - seconds <= fadeSeconds, seconds > 1, canAutoAdvance {
+            advanceAuto(crossfade: true)
+        }
     }
 
     private func activateSession() {
