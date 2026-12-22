@@ -12,6 +12,7 @@ enum AppTab: Hashable {
 struct MainTabs: View {
     @EnvironmentObject var player: PlayerService
     @EnvironmentObject var lyrics: LyricsStore
+    @EnvironmentObject var library: LibraryStore
     @State private var tab: AppTab = .home
     @State private var showNowPlaying = false
 
@@ -23,7 +24,7 @@ struct MainTabs: View {
                 HomeView(goTo: { tab = $0 }).tabLayer(tab == .home)
                 BotTab().tabLayer(tab == .search)
                 LibraryView().tabLayer(tab == .library)
-                SettingsView().tabLayer(tab == .settings)
+                ProfileView(active: tab == .settings).tabLayer(tab == .settings)
             }
 
             VStack(spacing: 10) {
@@ -42,6 +43,9 @@ struct MainTabs: View {
         .task(id: player.current?.id) {
             if let t = player.current { await lyrics.load(for: t) }
             if let n = player.nextTrack { await lyrics.prefetch(n) }
+        }
+        .onChange(of: library.tracks.count) { _ in
+            Task { await library.fillAlbums() }
         }
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
@@ -69,7 +73,7 @@ struct TabPill: View {
         (.home, "house", "house.fill"),
         (.search, "magnifyingglass", "magnifyingglass"),
         (.library, "music.note.list", "music.note.list"),
-        (.settings, "gearshape", "gearshape.fill")
+        (.settings, "person.crop.circle", "person.crop.circle.fill")
     ]
 
     var body: some View {
@@ -144,11 +148,24 @@ struct ImportButton: View {
 // MARK: - Inicio
 
 struct HomeView: View {
+    @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
     let goTo: (AppTab) -> Void
 
+    @State private var query = ""
+
     private var favorites: [Track] { library.tracks.filter { $0.isFavorite } }
+
+    private var q: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+
+    private var shown: [Track] {
+        guard !q.isEmpty else { return library.tracks }
+        return library.tracks.filter {
+            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
+                || ($0.album ?? "").lowercased().contains(q)
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -158,7 +175,7 @@ struct HomeView: View {
                     HStack {
                         Image(systemName: "music.note")
                             .font(.system(size: 28, weight: .bold))
-                            .foregroundStyle(accent)
+                            .foregroundStyle(themes.theme.iconColor)
                         ScreenTitle(text: "Inicio")
                         Spacer()
                         ImportButton()
@@ -168,7 +185,25 @@ struct HomeView: View {
                     if library.tracks.isEmpty {
                         EmptyHomeCard(goTo: goTo)
                     } else {
-                        if !favorites.isEmpty {
+                        FieldBox {
+                            HStack(spacing: 10) {
+                                Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondaryText)
+                                TextField("", text: $query,
+                                          prompt: Text("Buscar en tu música").foregroundColor(Palette.secondaryText))
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .submitLabel(.search)
+                                if !query.isEmpty {
+                                    Button { query = "" } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(Palette.secondaryText)
+                                    }
+                                    .buttonStyle(PressScaleStyle())
+                                }
+                            }
+                        }
+
+                        if !favorites.isEmpty && q.isEmpty {
                             VStack(alignment: .leading, spacing: 16) {
                                 SectionTitle(text: "Tus favoritas")
                                 ScrollView(.horizontal, showsIndicators: false) {
@@ -196,7 +231,7 @@ struct HomeView: View {
                                 HStack {
                                     SectionTitle(text: "Tus canciones")
                                     Spacer()
-                                    Text("\(library.tracks.count)")
+                                    Text("\(shown.count)")
                                         .font(.inter(17, .semibold))
                                         .foregroundStyle(Palette.secondaryText)
                                     Image(systemName: "chevron.right")
@@ -206,8 +241,12 @@ struct HomeView: View {
                             }
                             .buttonStyle(PressScaleStyle())
 
-                            ForEach(library.tracks) { t in
-                                TrackRow(track: t, list: library.tracks)
+                            if shown.isEmpty {
+                                Text("No hay resultados.")
+                                    .font(.inter(17)).foregroundStyle(Palette.secondaryText)
+                            }
+                            ForEach(shown) { t in
+                                TrackRow(track: t, list: shown)
                             }
                         }
                     }
@@ -216,6 +255,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 24)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 }
@@ -315,7 +355,8 @@ struct TrackRow: View {
 // MARK: - Biblioteca
 
 enum LibraryDest: Hashable {
-    case songs, favorites, artists, imported, recent
+    case songs, favorites, artists, imported, recent, albums
+    case album(String)
     case artist(String)
     case playlists
     case playlist(UUID)
@@ -337,8 +378,9 @@ struct LibraryView: View {
         case .songs, .recent: return library.tracks
         case .favorites: return library.tracks.filter { $0.isFavorite }
         case .imported: return library.tracks.filter { $0.isImported }
-        case .artists, .playlists, .playlist: return library.tracks
-        case .artist(let name): return library.tracks.filter { artistName($0) == name }
+        case .artists, .playlists, .playlist, .albums, .album: return library.tracks
+        case .artist(let name):
+            return library.tracks.filter { artistName($0) == name || $0.artistParts.contains(name) }
         }
     }
 
@@ -422,9 +464,9 @@ struct LibraryView: View {
                                 NavigationLink(value: LibraryDest.artists) {
                                     StatCard(title: "Artistas", count: artistCount, art: nil)
                                 }
-                                NavigationLink(value: LibraryDest.imported) {
-                                    StatCard(title: "Importadas", count: tracks(for: .imported).count,
-                                             art: tracks(for: .imported).first)
+                                NavigationLink(value: LibraryDest.albums) {
+                                    StatCard(title: "Álbumes", count: library.albums.count,
+                                             art: library.albums.first?.tracks.first)
                                 }
                             }
                             .buttonStyle(PressScaleStyle())
@@ -455,6 +497,10 @@ struct LibraryView: View {
                     TrackListScreen(title: "Importadas", tracks: tracks(for: dest))
                 case .recent:
                     TrackListScreen(title: "Añadidas recientemente", tracks: tracks(for: dest))
+                case .albums:
+                    AlbumsScreen()
+                case .album(let key):
+                    AlbumDetailScreen(key: key)
                 case .playlists:
                     PlaylistsScreen()
                 case .playlist(let id):
@@ -747,6 +793,7 @@ struct NowPlayingView: View {
     @State private var tint: Color = Palette.glow
     @State private var mode: PlayerMode = .artwork
     @State private var dragY: CGFloat = 0
+    @State private var showShare = false
     @StateObject private var volume = VolumeController()
 
     private let muted = Color.white.opacity(0.6)
@@ -798,6 +845,9 @@ struct NowPlayingView: View {
                 }
         )
         .offset(y: dragY)
+        .sheet(isPresented: $showShare) {
+            if let t = player.current { ShareLyricsSheet(track: t) }
+        }
     }
 
     /// Color de fondo tomado de la carátula.
@@ -840,6 +890,7 @@ struct NowPlayingView: View {
                 Button(mode == .queue ? "Ocultar cola" : "Ver cola", systemImage: "list.bullet") {
                     withAnimation(.easeInOut(duration: 0.3)) { mode = mode == .queue ? .artwork : .queue }
                 }
+                Button("Compartir", systemImage: "square.and.arrow.up") { showShare = true }
                 Button("Cerrar", systemImage: "chevron.down") { dismiss() }
             } label: {
                 Image(systemName: "ellipsis")
@@ -1206,14 +1257,25 @@ struct SettingsView: View {
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var providers: ProviderStore
     @EnvironmentObject var themes: ThemeStore
+    var embedded = false
 
     var body: some View {
-        NavigationStack {
+        if embedded {
+            content
+                .navigationTitle("Ajustes")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(.hidden, for: .navigationBar)
+        } else {
+            NavigationStack { content.toolbar(.hidden, for: .navigationBar) }
+        }
+    }
+
+    private var content: some View {
             ZStack {
                 Backdrop()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        ScreenTitle(text: "Ajustes").padding(.top, 14)
+                        if !embedded { ScreenTitle(text: "Ajustes").padding(.top, 14) }
 
                         SettingsCard {
                             NavigationLink {
@@ -1291,7 +1353,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55 62 42 07")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN 2.3")
+                                        subtitle: "JYVEN 2.5")
                         }
 
                         BottomSpacer()
@@ -1299,8 +1361,6 @@ struct SettingsView: View {
                     .padding(.horizontal, 24)
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
-        }
     }
 }
 

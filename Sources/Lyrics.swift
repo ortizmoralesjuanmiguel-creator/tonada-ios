@@ -112,7 +112,7 @@ final class LyricsStore: ObservableObject {
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        request.setValue("JYVEN/2.3", forHTTPHeaderField: "User-Agent")
+        request.setValue("JYVEN/2.5", forHTTPHeaderField: "User-Agent")
 
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let results = try? JSONDecoder().decode([Item].self, from: data),

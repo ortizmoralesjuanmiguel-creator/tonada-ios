@@ -44,32 +44,63 @@ extension Font {
 // MARK: - Temas
 
 enum AppTheme: String, CaseIterable, Identifiable {
-    case purple, blue, red, green, yellow, black, white
+    case purple, indigo, blue, cyan, teal, green, lime, yellow, orange, red, pink, brown, black, white
 
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .purple: return "Morado"
+        case .indigo: return "Índigo"
         case .blue: return "Azul"
-        case .red: return "Rojo"
+        case .cyan: return "Celeste"
+        case .teal: return "Turquesa"
         case .green: return "Verde"
+        case .lime: return "Lima"
         case .yellow: return "Amarillo"
+        case .orange: return "Naranja"
+        case .red: return "Rojo"
+        case .pink: return "Rosa"
+        case .brown: return "Marrón"
         case .black: return "Negro"
         case .white: return "Blanco"
         }
     }
 
+    private var rgb: (Double, Double, Double) {
+        switch self {
+        case .purple: return (0.45, 0.18, 0.68)
+        case .indigo: return (0.27, 0.22, 0.72)
+        case .blue: return (0.13, 0.32, 0.78)
+        case .cyan: return (0.12, 0.58, 0.82)
+        case .teal: return (0.08, 0.55, 0.52)
+        case .green: return (0.10, 0.52, 0.28)
+        case .lime: return (0.50, 0.66, 0.12)
+        case .yellow: return (0.80, 0.64, 0.08)
+        case .orange: return (0.88, 0.42, 0.08)
+        case .red: return (0.74, 0.11, 0.15)
+        case .pink: return (0.85, 0.25, 0.55)
+        case .brown: return (0.45, 0.28, 0.16)
+        case .black: return (0.20, 0.20, 0.22)
+        case .white: return (0.66, 0.66, 0.70)
+        }
+    }
+
     /// Color de arriba del degradado (abajo siempre llega a negro).
     var color: Color {
+        let c = rgb
+        return Color(red: c.0, green: c.1, blue: c.2)
+    }
+
+    /// Color del símbolo de música de Inicio: el mismo tono pero más oscuro;
+    /// en negro se ve blanco y en blanco se ve negro.
+    var iconColor: Color {
         switch self {
-        case .purple: return Color(red: 0.45, green: 0.18, blue: 0.68)
-        case .blue: return Color(red: 0.13, green: 0.32, blue: 0.78)
-        case .red: return Color(red: 0.74, green: 0.11, blue: 0.15)
-        case .green: return Color(red: 0.10, green: 0.52, blue: 0.28)
-        case .yellow: return Color(red: 0.80, green: 0.64, blue: 0.08)
-        case .black: return Color(red: 0.20, green: 0.20, blue: 0.22)
-        case .white: return Color(red: 0.66, green: 0.66, blue: 0.70)
+        case .black: return .white
+        case .white: return .black
+        default:
+            let c = rgb
+            return Color(red: c.0 * 0.5, green: c.1 * 0.5, blue: c.2 * 0.5)
         }
     }
 }

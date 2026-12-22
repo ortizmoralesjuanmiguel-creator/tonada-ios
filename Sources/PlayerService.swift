@@ -45,6 +45,9 @@ final class PlayerService: ObservableObject {
     private let fadeSeconds = 6.0
     private var endObserver: NSObjectProtocol?
     private var seekToken = 0
+    private var lastTick: Double?
+    /// Se avisa con cada fragmento de tiempo realmente escuchado.
+    var onListen: ((Track, Double) -> Void)?
     private var isSeeking = false
     private var artwork: MPMediaItemArtwork?
     private var artworkTrackID: UUID?
@@ -356,6 +359,11 @@ final class PlayerService: ObservableObject {
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, !isSeeking else { return }
+        if isPlaying, let last = lastTick, let t = current {
+            let d = seconds - last
+            if d > 0 && d < 2 { onListen?(t, d) }
+        }
+        lastTick = seconds
         currentTime = seconds
         if crossfade, !crossfading, isPlaying, repeatMode != .one,
            duration >= 15, duration - seconds <= fadeSeconds, seconds > 1, canAutoAdvance {

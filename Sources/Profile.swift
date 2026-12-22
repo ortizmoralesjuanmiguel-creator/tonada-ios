@@ -1,0 +1,212 @@
+import SwiftUI
+
+// MARK: - Perfil
+
+struct ProfileView: View {
+    @EnvironmentObject var telegram: TelegramService
+    @EnvironmentObject var stats: ListenStats
+    let active: Bool
+
+    @State private var shown: Double = 0
+
+    private var name: String {
+        let n = telegram.me?.name ?? ""
+        return n.isEmpty ? "Invitado" : n
+    }
+
+    private var firstName: String {
+        name.split(separator: " ").first.map(String.init) ?? name
+    }
+
+    private static func joinedText() -> String {
+        let d = UserDefaults.standard
+        var t = d.double(forKey: "joinedAt")
+        if t == 0 {
+            t = Date().timeIntervalSince1970
+            d.set(t, forKey: "joinedAt")
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "es")
+        f.dateFormat = "d MMM yyyy"
+        return "unido el " + f.string(from: Date(timeIntervalSince1970: t))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Backdrop()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        header
+                        listeningCard
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("Ajustes")
+                                .font(.inter(20, .semibold)).tracking(-0.5)
+                                .foregroundStyle(.white)
+                            NavigationLink {
+                                SettingsView(embedded: true)
+                            } label: {
+                                HStack(spacing: 18) {
+                                    Circle().fill(Color.white.opacity(0.85))
+                                        .frame(width: 52, height: 52)
+                                        .overlay(Image(systemName: "gearshape")
+                                            .font(.system(size: 22))
+                                            .foregroundStyle(.black))
+                                    Text("Abrir ajustes")
+                                        .font(.inter(22, .semibold)).tracking(-0.6)
+                                        .foregroundStyle(.white)
+                                    Spacer()
+                                }
+                                .padding(16)
+                                .background(Palette.card, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                            }
+                            .buttonStyle(PressScaleStyle())
+                        }
+                        .padding(.horizontal, 20)
+                        BottomSpacer()
+                    }
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .onAppear(perform: replay)
+        .onChange(of: active) { isOn in
+            if isOn { replay() }
+        }
+    }
+
+    private func replay() {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { shown = 0 }
+        let target = stats.total / 60
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            withAnimation(.easeOut(duration: 1.6)) { shown = target }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            Text("¡Hola de nuevo, \(firstName)!")
+                .font(.inter(34, .bold)).tracking(-1.2)
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .padding(.top, 62)
+            identityCard
+            if telegram.me == nil {
+                Text("Inicia sesión con Telegram en la pestaña Buscar para ver aquí tu nombre y tu foto.")
+                    .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 34)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .top) {
+            ZStack(alignment: .trailing) {
+                RoundedRectangle(cornerRadius: 40, style: .continuous)
+                    .fill(Color.white.opacity(0.07))
+                Text("JYVEN")
+                    .font(.inter(170, .extrabold))
+                    .foregroundStyle(Color.white.opacity(0.05))
+                    .fixedSize()
+                    .rotationEffect(.degrees(90))
+                    .offset(x: 70)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
+            .padding(.top, -400)
+        }
+    }
+
+    private var identityCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(telegram.me.map { "PERFIL USR#\($0.id)" } ?? "PERFIL SIN SESIÓN")
+                .font(.system(size: 14, design: .monospaced))
+                .foregroundStyle(Palette.secondaryText)
+            HStack(spacing: 22) {
+                avatar
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("TARJETA DE IDENTIDAD DE")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Palette.secondaryText)
+                    Text(name)
+                        .font(.inter(30, .bold)).tracking(-1)
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                    Text(Self.joinedText())
+                        .font(.inter(14, .medium))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.leading, 22)
+        .padding(.trailing, 58)
+        .padding(.vertical, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.10))
+        .overlay(alignment: .trailing) {
+            ZStack {
+                Color.black.opacity(0.25)
+                Text(String(repeating: "TARJETA DE \(name.uppercased()) · ", count: 4))
+                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.4))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .rotationEffect(.degrees(90))
+            }
+            .frame(width: 44)
+            .clipped()
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        if let data = telegram.me?.photo, let img = UIImage(data: data) {
+            Image(uiImage: img)
+                .resizable().scaledToFill()
+                .frame(width: 92, height: 92)
+                .clipShape(Circle())
+        } else {
+            Circle().fill(Color.white.opacity(0.15))
+                .frame(width: 92, height: 92)
+                .overlay(
+                    Text(String(name.prefix(1)).uppercased())
+                        .font(.inter(38, .bold))
+                        .foregroundStyle(.white)
+                )
+        }
+    }
+
+    private var listeningCard: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .center, spacing: 10) {
+                CountingTime(minutes: shown)
+                Spacer(minLength: 0)
+                Text("Tiempo total\nde escucha")
+                    .font(.system(size: 15, design: .monospaced))
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Palette.secondaryText)
+                    .fixedSize()
+            }
+            Rectangle().fill(Color.white.opacity(0.15)).frame(height: 1)
+            NavigationLink {
+                StatsScreen()
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Ver estadísticas")
+                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                }
+                .font(.inter(18, .semibold))
+                .foregroundStyle(Palette.secondaryText)
+            }
+            .buttonStyle(PressScaleStyle())
+        }
+        .padding(24)
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .padding(.horizontal, 20)
+    }
+}

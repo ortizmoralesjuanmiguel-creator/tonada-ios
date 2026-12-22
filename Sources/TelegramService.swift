@@ -14,6 +14,13 @@ final class TelegramService: ObservableObject {
         case unsupported(String)
     }
 
+    struct Profile: Equatable {
+        let id: Int64
+        let name: String
+        let photo: Data?
+    }
+
+    @Published var me: Profile? = TelegramService.cachedProfile()
     @Published var auth: AuthStep = .starting
     @Published var errorText: String?
     @Published var messages: [BotMessage] = []
@@ -117,6 +124,7 @@ final class TelegramService: ObservableObject {
             auth = .password
         case .authorizationStateReady:
             auth = .ready
+            Task { await loadMe() }
             Task { await connectBot() }
         case .authorizationStateWaitEmailAddress, .authorizationStateWaitEmailCode:
             auth = .unsupported("Telegram pide verificar un correo electrónico. Esta versión no lo soporta todavía.")
@@ -186,6 +194,8 @@ final class TelegramService: ObservableObject {
         messages = []
         botChatId = nil
         botUserId = nil
+        me = nil
+        for k in ["tgUserId", "tgUserName", "tgUserPhoto"] { UserDefaults.standard.removeObject(forKey: k) }
         run { client in
             _ = try await client.logOut()
         }
@@ -197,6 +207,37 @@ final class TelegramService: ObservableObject {
         botUsername = username
         UserDefaults.standard.set(username, forKey: "botUsername")
         Task { await connectBot() }
+    }
+
+    private static func cachedProfile() -> Profile? {
+        let d = UserDefaults.standard
+        let id = Int64(d.integer(forKey: "tgUserId"))
+        guard id != 0, let name = d.string(forKey: "tgUserName") else { return nil }
+        return Profile(id: id, name: name, photo: d.data(forKey: "tgUserPhoto"))
+    }
+
+    /// Nombre, número de usuario y foto de la cuenta de Telegram iniciada.
+    func loadMe() async {
+        guard let client, let user = try? await client.getMe() else { return }
+        let name = [user.firstName, user.lastName].filter { !$0.isEmpty }.joined(separator: " ")
+        var photo: Data? = me?.photo
+        if let big = user.profilePhoto?.big {
+            var path = big.local.isDownloadingCompleted ? big.local.path : ""
+            if path.isEmpty,
+               let done = try? await client.downloadFile(
+                fileId: big.id, limit: 0, offset: 0, priority: 16, synchronous: true),
+               done.local.isDownloadingCompleted {
+                path = done.local.path
+            }
+            if !path.isEmpty, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
+                photo = data
+            }
+        }
+        let d = UserDefaults.standard
+        d.set(user.id, forKey: "tgUserId")
+        d.set(name, forKey: "tgUserName")
+        d.set(photo, forKey: "tgUserPhoto")
+        me = Profile(id: user.id, name: name, photo: photo)
     }
 
     func connectBot() async {

@@ -28,6 +28,56 @@ enum Storage {
     }()
 }
 
+// MARK: - Artistas y álbumes
+
+func splitArtists(_ text: String) -> [String] {
+    var t = text
+    for sep in [" feat. ", " feat ", " ft. ", " ft ", " & ", ";", " / "] {
+        t = t.replacingOccurrences(of: sep, with: ",", options: .caseInsensitive)
+    }
+    return t.split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+}
+
+extension Track {
+    var artistParts: [String] { splitArtists(artist) }
+    var primaryArtist: String { artistParts.first ?? (artist.isEmpty ? "Artista desconocido" : artist) }
+    var albumKey: String? {
+        guard let a = album, !a.isEmpty else { return nil }
+        return a.lowercased() + "|" + primaryArtist.lowercased()
+    }
+    /// Calidad aproximada calculada con el tamaño del archivo.
+    var kbps: Int? {
+        guard duration > 5,
+              let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+        else { return nil }
+        let raw = Double(truncating: size) * 8 / duration / 1000
+        let common: [Double] = [96, 128, 160, 192, 224, 256, 320]
+        if let near = common.first(where: { abs($0 - raw) / $0 < 0.06 }) { return Int(near) }
+        return Int(raw.rounded())
+    }
+}
+
+struct Album: Identifiable, Hashable {
+    let key: String
+    let title: String
+    let artist: String
+    let year: Int?
+    let tracks: [Track]
+    var id: String { key }
+    var seconds: Double { tracks.reduce(0) { $0 + $1.duration } }
+
+    static func == (a: Album, b: Album) -> Bool { a.key == b.key }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
+}
+
+enum AlbumLookup {
+    case found(String, Int?)
+    case none
+    case failed
+}
+
 // MARK: - Biblioteca
 
 struct Track: Identifiable, Codable, Equatable {
@@ -39,6 +89,9 @@ struct Track: Identifiable, Codable, Equatable {
     var sourceKey: String?
     var addedAt = Date()
     var favorite: Bool?
+    var album: String?
+    var year: Int?
+    var albumChecked: Bool?
 
     var url: URL { Storage.musicDir.appendingPathComponent(fileName) }
     var coverURL: URL { Storage.coversDir.appendingPathComponent(id.uuidString + ".jpg") }
@@ -67,6 +120,107 @@ final class LibraryStore: ObservableObject {
         if let data = try? JSONEncoder().encode(tracks) {
             try? data.write(to: Storage.libraryFile, options: .atomic)
         }
+    }
+
+    /// Álbumes agrupados a partir de las etiquetas de cada canción.
+    var albums: [Album] {
+        var groups: [String: [Track]] = [:]
+        for t in tracks {
+            if let k = t.albumKey { groups[k, default: []].append(t) }
+        }
+        return groups.map { key, list in
+            let sorted = list.sorted { $0.addedAt < $1.addedAt }
+            let artists = sorted.map { $0.primaryArtist }
+            let top = Dictionary(grouping: artists, by: { $0 }).max { $0.value.count < $1.value.count }?.key
+            return Album(key: key, title: sorted[0].album ?? "Álbum",
+                         artist: top ?? sorted[0].primaryArtist,
+                         year: sorted.compactMap { $0.year }.min(), tracks: sorted)
+        }
+        .sorted { $0.title.lowercased() < $1.title.lowercased() }
+    }
+
+    private var fillingAlbums = false
+
+    /// Lee el álbum de cada archivo (y, si falta, lo busca en iTunes) sin bloquear la interfaz.
+    func fillAlbums() async {
+        guard !fillingAlbums else { return }
+        fillingAlbums = true
+        defer { fillingAlbums = false }
+
+        let pending = tracks.filter { $0.albumChecked != true }.map { $0.id }
+        var updates: [UUID: (String?, Int?)] = [:]
+
+        func flush() {
+            guard !updates.isEmpty else { return }
+            for (id, value) in updates {
+                guard let i = tracks.firstIndex(where: { $0.id == id }) else { continue }
+                tracks[i].album = value.0
+                tracks[i].year = value.1
+                tracks[i].albumChecked = true
+            }
+            updates = [:]
+            save()
+        }
+
+        var offline = false
+        for id in pending {
+            guard let t = tracks.first(where: { $0.id == id }) else { continue }
+            let asset = AVURLAsset(url: t.url)
+            let items = (try? await asset.load(.commonMetadata)) ?? []
+            var album = await Self.text(.commonIdentifierAlbumName, in: items)
+            var year: Int? = nil
+            if let d = await Self.text(.commonIdentifierCreationDate, in: items), d.count >= 4 {
+                year = Int(d.prefix(4))
+            }
+            if album == nil && !offline {
+                switch await Self.lookupAlbum(title: t.title, artist: t.artist) {
+                case .found(let name, let y):
+                    album = name
+                    if year == nil { year = y }
+                case .none:
+                    break
+                case .failed:
+                    offline = true
+                }
+                try? await Task.sleep(nanoseconds: 3_200_000_000)
+            }
+            if album == nil && offline { continue }
+            updates[id] = (album, year)
+            if updates.count >= 15 { flush() }
+        }
+        flush()
+    }
+
+    private static func lookupAlbum(title: String, artist: String) async -> AlbumLookup {
+        let term = [artist, title].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !term.isEmpty else { return .none }
+        var comps = URLComponents(string: "https://itunes.apple.com/search")
+        comps?.queryItems = [
+            URLQueryItem(name: "term", value: term),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "limit", value: "5")
+        ]
+        guard let url = comps?.url else { return .none }
+        struct Reply: Decodable {
+            struct Item: Decodable {
+                let trackName: String?
+                let collectionName: String?
+                let releaseDate: String?
+            }
+            let results: [Item]
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return .failed }
+        let want = title.lowercased()
+        let hit = reply.results.first {
+            guard let n = $0.trackName?.lowercased() else { return false }
+            return n == want || n.contains(want) || want.contains(n)
+        }
+        guard let item = hit, let name = item.collectionName, !name.isEmpty else { return .none }
+        return .found(name, item.releaseDate.flatMap { Int($0.prefix(4)) })
     }
 
     func track(forKey key: String) -> Track? {
