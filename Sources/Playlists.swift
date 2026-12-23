@@ -69,6 +69,13 @@ final class PlaylistStore: ObservableObject {
         save()
     }
 
+    /// Fija el orden de las canciones de una playlist.
+    func setOrder(_ ids: [UUID], for id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].trackIDs = ids
+        save()
+    }
+
     func removeTrack(_ trackID: UUID, from id: UUID) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[i].trackIDs.removeAll { $0 == trackID }
@@ -224,8 +231,7 @@ struct PlaylistsScreen: View {
                     ForEach(store.playlists) { pl in
                         NavigationLink(value: LibraryDest.playlist(pl.id)) {
                             HStack(spacing: 14) {
-                                ArtworkView(track: store.tracks(in: pl, library: library).first,
-                                            size: 58, radius: 14)
+                                PlaylistCover(tracks: store.tracks(in: pl, library: library), size: 58)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(pl.name)
                                         .font(.inter(19, .semibold)).tracking(-0.5)
@@ -286,18 +292,40 @@ struct PlaylistDetailScreen: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if !list.isEmpty {
-                            Button {
-                                if let first = list.first { player.play(first, in: list) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "play.fill")
-                                    Text("Reproducir").font(.inter(17, .bold))
+                            PlaylistCover(tracks: list, size: 150, radius: 22)
+                                .frame(maxWidth: .infinity)
+                                .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+                                .padding(.top, 4)
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    if let first = list.first { player.play(first, in: list) }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "play.fill")
+                                        Text("Reproducir").font(.inter(17, .bold))
+                                    }
+                                    .foregroundStyle(.black)
+                                    .frame(maxWidth: .infinity).frame(height: 50)
+                                    .background(themes.theme.bright, in: Capsule())
                                 }
-                                .foregroundStyle(.black)
-                                .frame(maxWidth: .infinity).frame(height: 50)
-                                .background(themes.theme.bright, in: Capsule())
+                                .buttonStyle(PressScaleStyle())
+
+                                Button {
+                                    guard let first = list.randomElement() else { return }
+                                    if !player.shuffle { player.setShuffle(true) }
+                                    player.play(first, in: list)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "shuffle")
+                                        Text("Aleatorio").font(.inter(17, .bold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity).frame(height: 50)
+                                    .background(Palette.card, in: Capsule())
+                                }
+                                .buttonStyle(PressScaleStyle())
                             }
-                            .buttonStyle(PressScaleStyle())
                         }
 
                         Button { showAdd = true } label: {
@@ -316,18 +344,42 @@ struct PlaylistDetailScreen: View {
                                 .font(.inter(16)).foregroundStyle(Palette.secondaryText)
                         }
 
-                        ForEach(list) { t in
-                            HStack(spacing: 8) {
-                                if editing {
-                                    Button {
-                                        withAnimation { store.removeTrack(t.id, from: pl.id) }
-                                    } label: {
-                                        Image(systemName: "minus.circle.fill")
-                                            .font(.system(size: 26))
-                                            .foregroundStyle(.red)
+                        if editing {
+                            // Modo de reordenar: arrastra las líneas de la derecha o quita con el círculo rojo.
+                            List {
+                                ForEach(list) { t in
+                                    HStack(spacing: 12) {
+                                        ArtworkView(track: t, size: 46, radius: 6)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(t.title)
+                                                .font(.inter(16, .regular)).tracking(-0.3)
+                                                .foregroundStyle(.white).lineLimit(1)
+                                            Text(t.artist.isEmpty ? "Artista desconocido" : t.artist)
+                                                .font(.inter(13, .regular))
+                                                .foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+                                        }
+                                        Spacer(minLength: 0)
                                     }
-                                    .buttonStyle(PressScaleStyle())
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
                                 }
+                                .onMove { source, destination in
+                                    var ids = list.map { $0.id }
+                                    ids.move(fromOffsets: source, toOffset: destination)
+                                    store.setOrder(ids, for: pl.id)
+                                }
+                                .onDelete { offsets in
+                                    for i in offsets { store.removeTrack(list[i].id, from: pl.id) }
+                                }
+                            }
+                            .listStyle(.plain)
+                            .scrollContentBackground(.hidden)
+                            .environment(\.editMode, .constant(.active))
+                            .scrollDisabled(true)
+                            .frame(height: CGFloat(list.count) * 54 + 12)
+                        } else {
+                            ForEach(list) { t in
                                 TrackRow(track: t, list: list)
                             }
                         }
@@ -395,7 +447,7 @@ struct PlaylistDetailScreen: View {
                         Label("Cambiar nombre", systemImage: "pencil")
                     }
                     Button { withAnimation { editing.toggle() } } label: {
-                        Label(editing ? "Terminar" : "Quitar canciones", systemImage: "minus.circle")
+                        Label(editing ? "Terminar" : "Reordenar o quitar", systemImage: "arrow.up.arrow.down")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -493,5 +545,35 @@ struct AppleMusicImportSheet: View {
         }
         .task { await importer.start() }
         .interactiveDismissDisabled(importer.phase == .importing)
+    }
+}
+
+
+/// Portada de una playlist: un mosaico de 4 carátulas, o la de la primera canción.
+struct PlaylistCover: View {
+    let tracks: [Track]
+    let size: CGFloat
+    var radius: CGFloat = 14
+
+    var body: some View {
+        Group {
+            if tracks.count >= 4 {
+                let h = size / 2
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ArtworkView(track: tracks[0], size: h, radius: 0)
+                        ArtworkView(track: tracks[1], size: h, radius: 0)
+                    }
+                    HStack(spacing: 0) {
+                        ArtworkView(track: tracks[2], size: h, radius: 0)
+                        ArtworkView(track: tracks[3], size: h, radius: 0)
+                    }
+                }
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            } else {
+                ArtworkView(track: tracks.first, size: size, radius: radius)
+            }
+        }
     }
 }

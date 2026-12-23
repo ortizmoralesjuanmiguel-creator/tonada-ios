@@ -105,6 +105,7 @@ final class PlayerService: ObservableObject {
     func setBackground(_ bg: Bool) {
         guard bg != inBackground else { return }
         inBackground = bg
+        if bg { saveState() }
         if !bg, let t = lastTick { currentTime = t }
         attachObserver()
         updateNowPlaying()
@@ -262,6 +263,37 @@ final class PlayerService: ObservableObject {
         player.pause()
         isPlaying = false
         updateNowPlaying()
+        saveState()
+    }
+
+    // MARK: - Seguir donde lo dejaste
+
+    private var lastSave = Date.distantPast
+
+    /// Guarda la canción, la cola y el segundo en que vas.
+    func saveState() {
+        lastSave = Date()
+        guard let t = current else { return }
+        let d = UserDefaults.standard
+        d.set(queue.map { $0.id.uuidString }, forKey: "resumeQueue")
+        d.set(t.id.uuidString, forKey: "resumeCurrent")
+        d.set(liveTime, forKey: "resumeTime")
+    }
+
+    /// Al abrir la app, deja lista (en pausa) la última canción en el punto donde la dejaste.
+    func restore(from library: [Track]) {
+        guard current == nil else { return }
+        let d = UserDefaults.standard
+        guard let ids = d.stringArray(forKey: "resumeQueue"), !ids.isEmpty else { return }
+        var map: [String: Track] = [:]
+        for t in library { map[t.id.uuidString] = t }
+        let tracks = ids.compactMap { map[$0] }
+        guard !tracks.isEmpty else { return }
+        let currentID = d.string(forKey: "resumeCurrent") ?? ""
+        queue = tracks
+        index = tracks.firstIndex { $0.id.uuidString == currentID } ?? 0
+        let time = d.double(forKey: "resumeTime")
+        startCurrent(play: false, startAt: time > 2 ? time : 0)
     }
 
     func next() {
@@ -401,7 +433,7 @@ final class PlayerService: ObservableObject {
         }
     }
 
-    private func startCurrent(crossfade: Bool = false) {
+    private func startCurrent(crossfade: Bool = false, play: Bool = true, startAt: Double = 0) {
         guard let track = current else { return }
         activateSession()
 
@@ -428,6 +460,10 @@ final class PlayerService: ObservableObject {
         } else {
             cancelFade()
             player.replaceCurrentItem(with: item)
+            if startAt > 0 {
+                player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600),
+                            toleranceBefore: .zero, toleranceAfter: .zero)
+            }
         }
 
         if let old = endObserver { NotificationCenter.default.removeObserver(old) }
@@ -438,12 +474,18 @@ final class PlayerService: ObservableObject {
         }
 
         isSeeking = false
-        currentTime = 0
+        currentTime = startAt
+        lastTick = nil
         duration = track.duration
-        player.play()
-        isPlaying = true
-        noteRecent(track)
+        if play {
+            player.play()
+            isPlaying = true
+            noteRecent(track)
+        } else {
+            isPlaying = false
+        }
         updateNowPlaying()
+        saveState()
         Task { await loadArtwork(for: track) }
 
         // Si la pista no traía duración, la leemos del archivo.
@@ -462,11 +504,7 @@ final class PlayerService: ObservableObject {
         artwork = makeArtwork(img)
         artworkTrackID = track.id
         animatedInfo = [:]
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            animatedInfo = makeAnimatedInfo(for: track, cover: img)
-        }
-        #endif
+        // La carátula de la pantalla de bloqueo queda estática (sin movimiento de lado a lado).
         updateNowPlaying()
     }
 
@@ -477,11 +515,12 @@ final class PlayerService: ObservableObject {
             if d > 0 && d < 12 { onListen?(t, d) }
         }
         lastTick = seconds
+        if Date().timeIntervalSince(lastSave) > 20 { saveState() }
         // Solo se avisa a la interfaz si el cambio se va a ver (evita redibujar todo cada medio segundo).
         if !inBackground, abs(seconds - currentTime) >= (fineTime ? 0.2 : 4) {
             currentTime = seconds
         }
-        if crossfade, !sleepAtTrackEnd, !crossfading, isPlaying, repeatMode != .one,
+        if crossfade, !LowPower.isOn, !sleepAtTrackEnd, !crossfading, isPlaying, repeatMode != .one,
            duration >= 15, duration - seconds <= fadeSeconds, seconds > 1, canAutoAdvance {
             advanceAuto(crossfade: true)
         }

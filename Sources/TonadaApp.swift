@@ -15,6 +15,9 @@ struct TonadaApp: App {
         activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("lowPower") private var lowPower = false
+    @AppStorage("autoLowPower") private var autoLowPower = true
+    @State private var systemLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some Scene {
         WindowGroup {
@@ -35,9 +38,17 @@ struct TonadaApp: App {
                     if phase != .active { stats.save() }
                 }
                 .preferredColorScheme(.dark)
+                // Modo ahorro de batería: sin animaciones.
+                .transaction { t in
+                    if lowPower || (autoLowPower && systemLowPower) { t.animation = nil }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                    systemLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                }
                 .task {
                     telegram.start()
                     player.libraryProvider = { [library] in library.tracks }
+                    player.restore(from: library.tracks)
                     player.onListen = { [stats] track, secs in stats.add(secs, track: track) }
                     await library.fillAlbums()
                 }

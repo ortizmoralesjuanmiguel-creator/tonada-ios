@@ -3,6 +3,20 @@ import UIKit
 import AVFoundation
 import UniformTypeIdentifiers
 
+// MARK: - Modo ahorro de batería
+
+enum LowPower {
+    /// Con el ahorro activo no hay animaciones, ni crossfade, ni búsquedas de portadas o álbumes en internet,
+    /// ni análisis de volumen.
+    /// Activo si lo enciendes tú, o si el iPhone está en modo de ahorro de energía (y lo dejas en automático).
+    static var isOn: Bool {
+        let d = UserDefaults.standard
+        if d.bool(forKey: "lowPower") { return true }
+        let auto = d.object(forKey: "autoLowPower") as? Bool ?? true
+        return auto && ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+}
+
 // MARK: - Vibración
 
 enum Haptics {
@@ -27,6 +41,7 @@ enum Loudness {
 
     /// Ganancia a aplicar a una canción para que suene a un volumen parecido al de las demás.
     static func gain(for url: URL) async -> Double {
+        if LowPower.isOn { return 1 }
         let name = url.lastPathComponent
         let cache = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
         if let g = cache[name] { return g }
@@ -107,6 +122,8 @@ struct ToolsSheet: View {
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("lowPower") private var lowPower = false
+    @AppStorage("autoLowPower") private var autoLowPower = true
     @State private var normalize = Loudness.isOn
     @State private var haptics = Haptics.isOn
     @State private var showBatch = false
@@ -139,6 +156,28 @@ struct ToolsSheet: View {
                     }
 
                     SettingsCard {
+                        Toggle(isOn: $lowPower) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Modo ahorro de batería")
+                                    .font(.inter(18, .semibold)).foregroundStyle(.white)
+                                Text("Quita las animaciones y las búsquedas en internet de portadas y álbumes, y no usa crossfade. La música suena igual.")
+                                    .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                            }
+                        }
+                        .tint(themes.theme.bright)
+                        .padding(.bottom, 10)
+
+                        Toggle(isOn: $autoLowPower) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Activar solo con el ahorro del iPhone")
+                                    .font(.inter(18, .semibold)).foregroundStyle(.white)
+                                Text("Cuando el iPhone entra en modo de ahorro de energía (el icono amarillo de la batería), este modo se enciende solo, y se apaga cuando él sale.")
+                                    .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                            }
+                        }
+                        .tint(themes.theme.bright)
+                        .padding(.bottom, 10)
+
                         Toggle(isOn: $normalize) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Igualar volumen")
@@ -596,5 +635,155 @@ struct BackupSheet: View {
         } catch {
             message = "No pude crear el archivo."
         }
+    }
+}
+
+
+// MARK: - Buscar la carátula de una sola canción
+
+struct CoverCandidate: Identifiable, Hashable {
+    let id: String          // dirección de la imagen pequeña
+    let title: String
+    let artist: String
+    var small: URL? { URL(string: id) }
+    /// La misma imagen en tamaño grande.
+    var large: URL? { URL(string: id.replacingOccurrences(of: "100x100bb", with: "1000x1000bb")) }
+}
+
+struct CoverSearchSheet: View {
+    @EnvironmentObject var themes: ThemeStore
+    @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var player: PlayerService
+    @Environment(\.dismiss) private var dismiss
+    let track: Track
+
+    @State private var term = ""
+    @State private var results: [CoverCandidate] = []
+    @State private var loading = false
+    @State private var searched = false
+    @State private var saving = false
+
+    var body: some View {
+        ZStack {
+            Color(white: 0.09).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Buscar carátula")
+                        .font(.inter(28, .bold)).tracking(-1).foregroundStyle(.white)
+                    Spacer()
+                    RoundIconButton(systemName: "xmark", size: 44) { dismiss() }
+                }
+                .padding(.top, 20)
+
+                FieldBox {
+                    HStack(spacing: 10) {
+                        TextField("", text: $term,
+                                  prompt: Text("Artista y canción").foregroundColor(Palette.secondaryText))
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .onSubmit { Task { await search() } }
+                    }
+                }
+
+                Button { Task { await search() } } label: {
+                    Text("Buscar")
+                        .font(.inter(18, .bold)).foregroundStyle(.black)
+                        .frame(maxWidth: .infinity).frame(height: 52)
+                        .background(themes.theme.bright, in: Capsule())
+                }
+                .buttonStyle(PressScaleStyle())
+
+                if loading || saving {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text(saving ? "Guardando…" : "Buscando…")
+                            .font(.inter(16)).foregroundStyle(Palette.secondaryText)
+                    }
+                } else if searched && results.isEmpty {
+                    Text("No encontré carátulas. Prueba con otro texto, por ejemplo solo el nombre del artista.")
+                        .font(.inter(16)).foregroundStyle(Palette.secondaryText)
+                }
+
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 12) {
+                        ForEach(results) { r in
+                            Button { Task { await choose(r) } } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    AsyncImage(url: r.small) { image in
+                                        image.resizable().scaledToFill()
+                                    } placeholder: {
+                                        Color.white.opacity(0.08)
+                                    }
+                                    .frame(minWidth: 100, minHeight: 100)
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    Text(r.title)
+                                        .font(.inter(12, .semibold)).foregroundStyle(.white).lineLimit(1)
+                                    Text(r.artist)
+                                        .font(.inter(11)).foregroundStyle(Palette.secondaryText).lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(PressScaleStyle(scale: 0.96))
+                            .disabled(saving)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 22)
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .onAppear {
+            if term.isEmpty {
+                term = [track.primaryArtist == "Artista desconocido" ? "" : track.primaryArtist, track.title]
+                    .filter { !$0.isEmpty }.joined(separator: " ")
+                Task { await search() }
+            }
+        }
+    }
+
+    private func search() async {
+        let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        loading = true
+        defer { loading = false; searched = true }
+        var comps = URLComponents(string: "https://itunes.apple.com/search")
+        comps?.queryItems = [
+            URLQueryItem(name: "term", value: text),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "limit", value: "30")
+        ]
+        guard let url = comps?.url,
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["results"] as? [[String: Any]] else {
+            results = []
+            return
+        }
+        var seen = Set<String>()
+        var found: [CoverCandidate] = []
+        for item in list {
+            guard let art = item["artworkUrl100"] as? String, seen.insert(art).inserted else { continue }
+            found.append(CoverCandidate(id: art,
+                                        title: item["collectionName"] as? String ?? (item["trackName"] as? String ?? ""),
+                                        artist: item["artistName"] as? String ?? ""))
+        }
+        results = found
+    }
+
+    private func choose(_ r: CoverCandidate) async {
+        guard let url = r.large ?? r.small else { return }
+        saving = true
+        defer { saving = false }
+        guard let (data, _) = try? await URLSession.shared.data(from: url),
+              UIImage(data: data) != nil else { return }
+        ArtworkCache.shared.setCustomCover(data, for: track)
+        if let current = library.tracks.first(where: { $0.id == track.id }),
+           let updated = library.update(current.id, title: current.title, artist: current.artist,
+                                        album: current.album, year: current.year, customCover: true) {
+            player.refresh(updated)
+        }
+        dismiss()
     }
 }

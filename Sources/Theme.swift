@@ -136,7 +136,33 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 }
 
+/// Color de las estrellas de favoritas en las listas.
+enum StarStyle: String, CaseIterable, Identifiable {
+    case theme, white, gold
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .theme: return "Color del tema"
+        case .white: return "Blanca"
+        case .gold: return "Dorada"
+        }
+    }
+}
+
 final class ThemeStore: ObservableObject {
+    @Published var starStyle: StarStyle {
+        didSet { UserDefaults.standard.set(starStyle.rawValue, forKey: "starStyle") }
+    }
+
+    /// Color que se usa para las estrellas de favoritas.
+    var starColor: Color {
+        switch starStyle {
+        case .theme: return theme.bright
+        case .white: return .white
+        case .gold: return Color(red: 1.0, green: 0.80, blue: 0.20)
+        }
+    }
+
     @Published var theme: AppTheme {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "appTheme") }
     }
@@ -144,6 +170,7 @@ final class ThemeStore: ObservableObject {
     init() {
         let saved = UserDefaults.standard.string(forKey: "appTheme") ?? ""
         theme = AppTheme(rawValue: saved) ?? .red
+        starStyle = StarStyle(rawValue: UserDefaults.standard.string(forKey: "starStyle") ?? "") ?? .theme
     }
 }
 
@@ -325,6 +352,7 @@ final class ArtworkCache: @unchecked Sendable {
 
     /// Busca la portada en el catálogo público de iTunes cuando el archivo no trae ninguna.
     private func onlineCover(for track: Track) async -> Data? {
+        if LowPower.isOn { return nil }
         let term = [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " ")
         guard !term.isEmpty else { return nil }
         var comps = URLComponents(string: "https://itunes.apple.com/search")
@@ -360,10 +388,12 @@ final class ArtworkCache: @unchecked Sendable {
 struct ArtworkPlaceholder: View {
     let size: CGFloat
     let seed: String
+    /// En ArtworkView va en falso: la silueta la recorta él, igual que con una carátula real.
+    var rounded: Bool = true
 
     var body: some View {
         let hue = Double(seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360.0
-        RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
+        Rectangle()
             .fill(LinearGradient(
                 colors: [Color(hue: hue, saturation: 0.45, brightness: 0.6),
                          Color(hue: (hue + 0.1).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.32)],
@@ -372,6 +402,7 @@ struct ArtworkPlaceholder: View {
             .overlay(Image(systemName: "music.note")
                 .font(.system(size: size * 0.38))
                 .foregroundStyle(.white.opacity(0.8)))
+            .clipShape(RoundedRectangle(cornerRadius: rounded ? size * 0.2 : 0, style: .continuous))
     }
 }
 
@@ -392,7 +423,7 @@ struct ArtworkView: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                ArtworkPlaceholder(size: size, seed: track?.title ?? seed)
+                ArtworkPlaceholder(size: size, seed: track?.title ?? seed, rounded: false)
             }
         }
         .frame(width: size, height: size)

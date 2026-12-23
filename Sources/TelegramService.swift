@@ -26,6 +26,19 @@ final class TelegramService: ObservableObject {
     @Published var messages: [BotMessage] = []
     @Published var downloading: Set<Int> = []
     @Published var botUsername: String
+    /// Nombres de los proveedores que resultaron ser canales (no bots).
+    @Published private(set) var channelNames: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: "channelProviders") ?? [])
+    /// Nombre del proveedor al que ya estamos conectados (vacío mientras se conecta).
+    @Published private(set) var connectedName = ""
+
+    /// El proveedor activo es un canal: se muestran sus audios en vez del buscador.
+    var activeIsChannel: Bool { channelNames.contains(ProviderStore.clean(botUsername)) }
+
+    private func setChannel(_ name: String, _ isChannel: Bool) {
+        if isChannel { channelNames.insert(name) } else { channelNames.remove(name) }
+        UserDefaults.standard.set(Array(channelNames), forKey: "channelProviders")
+    }
 
     private var manager: TDLibClientManager?
     private var client: TDLibClient?
@@ -242,23 +255,35 @@ final class TelegramService: ObservableObject {
 
     func connectBot() async {
         guard auth == .ready, let client else { return }
-        let name = botUsername
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "@", with: "")
-            .replacingOccurrences(of: "https://t.me/", with: "")
+        let name = ProviderStore.clean(botUsername)
         guard !name.isEmpty else { return }
+        connectedName = ""
 
         do {
             let chat = try await client.searchPublicChat(username: name)
             botChatId = chat.id
-            if case .chatTypePrivate(let p) = chat.type { botUserId = p.userId } else { botUserId = chat.id }
+            var isChannel = true
+            if case .chatTypePrivate(let p) = chat.type {
+                botUserId = p.userId
+                isChannel = false
+            } else {
+                botUserId = chat.id
+                if case .chatTypeSecret = chat.type { isChannel = false }
+            }
+            setChannel(name, isChannel)
             _ = try await client.openChat(chatId: chat.id)
-            let history = try await client.getChatHistory(
-                chatId: chat.id, fromMessageId: 0, limit: 30, offset: 0, onlyLocal: false
-            )
-            messages = (history.messages ?? []).reversed().map { BotMessage.make(from: $0) }
+            if isChannel {
+                messages = []
+            } else {
+                let history = try await client.getChatHistory(
+                    chatId: chat.id, fromMessageId: 0, limit: 30, offset: 0, onlyLocal: false
+                )
+                messages = (history.messages ?? []).reversed().map { BotMessage.make(from: $0) }
+            }
+            // Solo si el usuario no cambió de proveedor mientras tanto.
+            if ProviderStore.clean(botUsername) == name { connectedName = name }
         } catch {
-            errorText = "No pude abrir el bot @\(name): \(Self.describe(error))"
+            errorText = "No pude abrir @\(name): \(Self.describe(error))"
         }
     }
 
@@ -415,6 +440,41 @@ final class TelegramService: ObservableObject {
     }
 
     private let thumbCache = NSCache<NSNumber, UIImage>()
+
+    // MARK: - Canales
+
+    struct ChannelItem: Identifiable, Equatable {
+        let id: Int64
+        let audio: BotAudio
+        let caption: String
+    }
+
+    /// Una página de audios de un canal (de los más nuevos a los más viejos).
+    /// `next` es desde dónde pedir la siguiente; 0 significa que ya no hay más.
+    func channelPage(from: Int64, documents: Bool) async -> (items: [ChannelItem], next: Int64)? {
+        guard let client, let chatId = botChatId else { return nil }
+        do {
+            let found = try await client.searchChatMessages(
+                chatId: chatId,
+                filter: documents ? .searchMessagesFilterDocument : .searchMessagesFilterAudio,
+                fromMessageId: from,
+                limit: 50,
+                offset: 0,
+                query: "",
+                senderId: nil,
+                topicId: nil
+            )
+            let items = found.messages.compactMap { m -> ChannelItem? in
+                let bm = BotMessage.make(from: m)
+                guard let audio = bm.audio else { return nil }
+                return ChannelItem(id: m.id, audio: audio, caption: bm.text)
+            }
+            return (items, found.nextFromMessageId)
+        } catch {
+            errorText = "No pude leer el canal: \(Self.describe(error))"
+            return nil
+        }
+    }
 
     // MARK: - Descargas
 

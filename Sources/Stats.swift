@@ -31,6 +31,9 @@ final class ListenStats: ObservableObject {
         }
     }
 
+    /// Segundos que has escuchado una canción (para ordenar por más escuchadas).
+    func seconds(for id: UUID) -> Double { entries[id.uuidString]?.seconds ?? 0 }
+
     func add(_ seconds: Double, track: Track) {
         total += seconds
         let key = track.id.uuidString

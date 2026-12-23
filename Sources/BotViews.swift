@@ -310,7 +310,7 @@ struct ProvidersView: View {
                         .font(.inter(36, .bold)).tracking(-1.4)
                         .foregroundStyle(.white)
                         .padding(.top, 6)
-                    Text("Cambia de proveedor manualmente si el actual deja de responder o da error.")
+                    Text("Puedes añadir bots de música o canales de Telegram. Con un canal verás todas sus canciones sin buscar nada.")
                         .font(.inter(17)).foregroundStyle(Palette.secondaryText).lineSpacing(3)
 
                     Text("Proveedor activo")
@@ -318,7 +318,7 @@ struct ProvidersView: View {
                         .padding(.top, 8)
 
                     if providers.usernames.isEmpty {
-                        Text("Todavía no has añadido ningún bot.")
+                        Text("Todavía no has añadido ningún bot ni canal.")
                             .font(.inter(16)).foregroundStyle(Palette.secondaryText)
                     }
 
@@ -326,14 +326,14 @@ struct ProvidersView: View {
                         providerRow(name)
                     }
 
-                    Text("Añadir proveedor")
+                    Text("Añadir bot o canal")
                         .font(.inter(20, .bold)).tracking(-0.5).foregroundStyle(.white)
                         .padding(.top, 14)
 
                     HStack(spacing: 12) {
                         FieldBox {
                             TextField("", text: $field,
-                                      prompt: Text("Usuario del bot (ej. musicbot)").foregroundColor(Palette.secondaryText))
+                                      prompt: Text("Usuario del bot o canal (ej. @musica)").foregroundColor(Palette.secondaryText))
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .submitLabel(.done)
@@ -349,7 +349,7 @@ struct ProvidersView: View {
                         .buttonStyle(PressScaleStyle())
                     }
 
-                    Text("Antes de usar un bot nuevo, ábrelo una vez en Telegram y pulsa Start si hace falta.")
+                    Text("Para un bot: ábrelo una vez en Telegram y pulsa Start. Para un canal: escribe su @usuario o pega su enlace (t.me/…). Solo funcionan canales públicos.")
                         .font(.inter(14)).foregroundStyle(Palette.secondaryText)
 
                     BottomSpacer()
@@ -368,7 +368,7 @@ struct ProvidersView: View {
                 HStack(spacing: 16) {
                     ZStack {
                         Circle().fill(isActive ? Color.white : Palette.chip)
-                        Image(systemName: isActive ? "checkmark" : "cloud")
+                        Image(systemName: isActive ? "checkmark" : (telegram.channelNames.contains(name) ? "megaphone.fill" : "cloud"))
                             .font(.system(size: 22, weight: .semibold))
                             .foregroundStyle(isActive ? Color.black : Color.white)
                     }
@@ -378,7 +378,8 @@ struct ProvidersView: View {
                         Text("@" + name)
                             .font(.inter(20, .semibold)).tracking(-0.5)
                             .foregroundStyle(.white).lineLimit(1)
-                        Text(isActive ? "Activo" : "Toca para usar")
+                        Text((telegram.channelNames.contains(name) ? "Canal · " : "")
+                             + (isActive ? "Activo" : "Toca para usar"))
                             .font(.inter(15, .medium))
                             .foregroundStyle(Palette.secondaryText)
                     }

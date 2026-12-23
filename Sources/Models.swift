@@ -144,7 +144,7 @@ final class LibraryStore: ObservableObject {
 
     /// Lee el álbum de cada archivo (y, si falta, lo busca en iTunes) sin bloquear la interfaz.
     func fillAlbums() async {
-        guard !fillingAlbums else { return }
+        guard !fillingAlbums, !LowPower.isOn else { return }
         fillingAlbums = true
         defer { fillingAlbums = false }
 
@@ -570,9 +570,15 @@ final class ProviderStore: ObservableObject {
     }
 
     static func clean(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "https://t.me/", with: "")
-            .replacingOccurrences(of: "@", with: "")
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["https://t.me/", "http://t.me/", "https://telegram.me/", "t.me/", "telegram.me/"]
+        where s.lowercased().hasPrefix(prefix) {
+            s = String(s.dropFirst(prefix.count))
+        }
+        // Un enlace a una publicación (canal/123) se queda solo con el canal.
+        if let slash = s.firstIndex(of: "/") { s = String(s[..<slash]) }
+        if let q = s.firstIndex(of: "?") { s = String(s[..<q]) }
+        return s.replacingOccurrences(of: "@", with: "")
     }
 
     func add(_ raw: String) -> String? {

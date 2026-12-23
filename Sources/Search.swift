@@ -223,6 +223,14 @@ struct SearchView: View {
     }
 
     var body: some View {
+        if telegram.activeIsChannel {
+            ChannelView()
+        } else {
+            searchBody
+        }
+    }
+
+    private var searchBody: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {

@@ -169,8 +169,8 @@ struct AddToPlaylistSheet: View {
                                 dismiss()
                             } label: {
                                 HStack(spacing: 14) {
-                                    ArtworkView(track: store.tracks(in: pl, library: library).first,
-                                                size: 50, radius: 12)
+                                    PlaylistCover(tracks: store.tracks(in: pl, library: library),
+                                                  size: 50, radius: 12)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(pl.name)
                                             .font(.inter(18, .semibold)).tracking(-0.4)

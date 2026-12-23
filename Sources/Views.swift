@@ -176,20 +176,44 @@ struct HomeView: View {
     @EnvironmentObject var player: PlayerService
     let goTo: (AppTab) -> Void
 
+    @EnvironmentObject var stats: ListenStats
+    @AppStorage("homeSort") private var sortRaw = HomeSort.recent.rawValue
     @State private var query = ""
 
     private var q: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
-    private var recentTracks: [Track] {
-        player.recent.compactMap { id in library.tracks.first { $0.id == id } }.prefix(6).map { $0 }
+    private var sort: HomeSort { HomeSort(rawValue: sortRaw) ?? .recent }
+
+    private func sorted(_ list: [Track]) -> [Track] {
+        switch sort {
+        case .recent:
+            return list.sorted { $0.addedAt > $1.addedAt }
+        case .title:
+            return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .artist:
+            return list.sorted {
+                if $0.artist.isEmpty != $1.artist.isEmpty { return !$0.artist.isEmpty }
+                let c = $0.artist.localizedCaseInsensitiveCompare($1.artist)
+                if c != .orderedSame { return c == .orderedAscending }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .duration:
+            return list.sorted { $0.duration > $1.duration }
+        case .mostPlayed:
+            return list.sorted {
+                let a = stats.seconds(for: $0.id), b = stats.seconds(for: $1.id)
+                if a != b { return a > b }
+                return $0.addedAt > $1.addedAt
+            }
+        }
     }
 
     private var shown: [Track] {
-        guard !q.isEmpty else { return library.tracks }
-        return library.tracks.filter {
+        guard !q.isEmpty else { return sorted(library.tracks) }
+        return sorted(library.tracks.filter {
             $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
                 || ($0.album ?? "").lowercased().contains(q)
-        }
+        })
     }
 
     var body: some View {
@@ -228,15 +252,6 @@ struct HomeView: View {
                             }
                         }
 
-                        if q.isEmpty, !recentTracks.isEmpty {
-                            LazyVStack(alignment: .leading, spacing: 18) {
-                                SectionTitle(text: "Escuchadas recientemente")
-                                ForEach(recentTracks) { t in
-                                    TrackRow(track: t, list: recentTracks)
-                                }
-                            }
-                        }
-
                         LazyVStack(alignment: .leading, spacing: 18) {
                             Button { goTo(.library) } label: {
                                 HStack {
@@ -251,6 +266,40 @@ struct HomeView: View {
                                 }
                             }
                             .buttonStyle(PressScaleStyle())
+
+                            Button {
+                                guard let first = library.tracks.randomElement() else { return }
+                                Haptics.tap(.medium)
+                                if !player.shuffle { player.setShuffle(true) }
+                                player.play(first, in: library.tracks)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "shuffle")
+                                    Text("Aleatorio").font(.inter(16, .bold))
+                                }
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity).frame(height: 46)
+                                .background(themes.theme.bright, in: Capsule())
+                            }
+                            .buttonStyle(PressScaleStyle())
+
+                            Menu {
+                                Picker("Ordenar por", selection: $sortRaw) {
+                                    ForEach(HomeSort.allCases) { option in
+                                        Label(option.title, systemImage: option.icon).tag(option.rawValue)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "arrow.up.arrow.down")
+                                    Text(sort.title).lineLimit(1)
+                                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold))
+                                }
+                                .font(.inter(15, .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16).frame(height: 40)
+                                .background(Palette.field, in: Capsule())
+                            }
 
                             if shown.isEmpty {
                                 Text("No hay resultados.")
@@ -311,8 +360,51 @@ struct TrackRow: View {
     let list: [Track]
     @State private var showEdit = false
     @State private var showAddPlaylist = false
+    @State private var dragX: CGFloat = 0
+    @State private var crossed = false
 
+    /// Deslizar a la derecha = favorita; a la izquierda = añadir al final de la cola.
     var body: some View {
+        ZStack {
+            HStack {
+                Image(systemName: track.isFavorite ? "star.slash.fill" : "star.fill")
+                    .opacity(dragX > 20 ? 1 : 0)
+                Spacer()
+                Image(systemName: "text.append")
+                    .opacity(dragX < -20 ? 1 : 0)
+            }
+            .font(.system(size: 24, weight: .semibold))
+            .foregroundStyle(themes.starColor)
+            .padding(.horizontal, 10)
+
+            rowContent
+                .offset(x: dragX)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 24)
+                        .onChanged { v in
+                            guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+                            dragX = max(-120, min(120, v.translation.width * 0.7))
+                            let past = abs(dragX) >= 60
+                            if past != crossed {
+                                crossed = past
+                                if past { Haptics.tap(.medium) }
+                            }
+                        }
+                        .onEnded { _ in
+                            if dragX >= 60 {
+                                library.toggleFavorite(track)
+                            } else if dragX <= -60 {
+                                player.addToQueue(track)
+                            }
+                            crossed = false
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { dragX = 0 }
+                        }
+                )
+        }
+    }
+
+    @ViewBuilder
+    private var rowContent: some View {
         let isCurrent = player.current?.id == track.id
 
         HStack(spacing: 8) {
@@ -328,7 +420,7 @@ struct TrackRow: View {
                             if track.isFavorite {
                                 Image(systemName: "star.fill")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(themes.theme.iconColor)
+                                    .foregroundStyle(themes.starColor)
                             }
                             Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
                                 .font(.inter(16, .medium)).tracking(-0.3)
@@ -692,8 +784,7 @@ struct MiniPlayer: View {
                     }
                     Spacer(minLength: 0)
                 }
-                .id(track.id)
-                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: player.skipDirection >= 0 ? .trailing : .leading)))
+
                 Button { Haptics.tap(); player.toggle() } label: {
                     PlayPauseIcon(isPlaying: player.isPlaying, size: 30)
                         .foregroundStyle(.white)
@@ -742,33 +833,40 @@ struct ThinBar: View {
     let value: Double                    // 0...1
     var onChange: (Double) -> Void
     var onEnd: (Double) -> Void
+    var onDragging: ((Bool) -> Void)? = nil
     @State private var dragging = false
 
     var body: some View {
         GeometryReader { g in
-            let h: CGFloat = dragging ? 12 : 7
+            let h: CGFloat = dragging ? 14 : 6
             let w = max(g.size.width, 1)
             ZStack(alignment: .leading) {
-                Rectangle().fill(Color.white.opacity(0.25))
-                Rectangle().fill(Color.white.opacity(dragging ? 1 : 0.85))
+                Rectangle().fill(Color.white.opacity(dragging ? 0.30 : 0.22))
+                Rectangle().fill(Color.white.opacity(dragging ? 1 : 0.7))
                     .frame(width: w * CGFloat(min(max(value, 0), 1)))
             }
             .frame(height: h)
             .clipShape(Capsule())
+            // Al tocarla la barra crece un poco a lo ancho y de alto, como en Apple Music.
+            .scaleEffect(x: dragging ? 1.025 : 1, y: 1, anchor: .center)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
-                        dragging = true
+                        if !dragging {
+                            dragging = true
+                            onDragging?(true)
+                        }
                         onChange(Double(min(max(v.location.x / w, 0), 1)))
                     }
                     .onEnded { v in
                         dragging = false
+                        onDragging?(false)
                         onEnd(Double(min(max(v.location.x / w, 0), 1)))
                     }
             )
-            .animation(.easeOut(duration: 0.15), value: dragging)
+            .animation(.spring(response: 0.3, dampingFraction: 0.72), value: dragging)
         }
         .frame(height: 30)
     }
@@ -820,6 +918,7 @@ struct NowPlayingView: View {
     @EnvironmentObject var lyrics: LyricsStore
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing = false
+    @State private var barActive = false
     @State private var scrubValue: Double = 0
     @State private var tint: Color = Palette.glow
     @State private var mode: PlayerMode = .artwork
@@ -827,6 +926,7 @@ struct NowPlayingView: View {
     @State private var showShare = false
     @State private var showEQ = false
     @State private var showLyricSearch = false
+    @State private var showCoverSearch = false
     @State private var showAddPlaylist = false
     @State private var showLyricsFull = false
     @State private var showEdit = false
@@ -896,6 +996,9 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showLyricSearch) {
             if let t = player.current { LyricsSearchSheet(track: t) }
         }
+        .sheet(isPresented: $showCoverSearch) {
+            if let t = player.current { CoverSearchSheet(track: t) }
+        }
         .fullScreenCover(isPresented: $showLyricsFull) { LyricsFullScreen() }
     }
 
@@ -907,14 +1010,6 @@ struct NowPlayingView: View {
         } else if player.current?.id == t.id {
             tint = fallbackTint(for: t)
         }
-    }
-
-    /// La carátula sale hacia un lado y entra la nueva desde el otro, según se avance o se retroceda.
-    private var skipTransition: AnyTransition {
-        let forward = player.skipDirection >= 0
-        return .asymmetric(
-            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity))
     }
 
     private func titleBlock(_ track: Track, big: Bool) -> some View {
@@ -930,12 +1025,10 @@ struct NowPlayingView: View {
 
     private func favoriteAndMenu(_ track: Track, isFavorite: Bool) -> some View {
         HStack(spacing: 22) {
-            Button { Haptics.tap(); library.toggleFavorite(track) } label: {
-                Image(systemName: isFavorite ? "star.fill" : "star")
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(.white)
+            StarButton(isFavorite: isFavorite) {
+                Haptics.tap()
+                library.toggleFavorite(track)
             }
-            .buttonStyle(PressScaleStyle())
             Menu {
                 Button(isFavorite ? "Quitar de favoritas" : "Añadir a favoritas",
                        systemImage: isFavorite ? "star.slash" : "star") {
@@ -962,7 +1055,12 @@ struct NowPlayingView: View {
                     Label("Temporizador", systemImage: "moon.zzz")
                 }
                 Button("Ecualizador", systemImage: "slider.vertical.3") { showEQ = true }
-                Button("Buscar letra", systemImage: "text.magnifyingglass") { showLyricSearch = true }
+                Menu {
+                    Button("Buscar letra", systemImage: "text.quote") { showLyricSearch = true }
+                    Button("Buscar carátula", systemImage: "photo") { showCoverSearch = true }
+                } label: {
+                    Label("Buscar", systemImage: "magnifyingglass")
+                }
                 Button("Cerrar", systemImage: "chevron.down") { dismiss() }
             } label: {
                 Image(systemName: "ellipsis")
@@ -1039,15 +1137,11 @@ struct NowPlayingView: View {
                     .onTapGesture {
                         withAnimation(.easeInOut(duration: 0.3)) { mode = .lyrics }
                     }
-                    .id(track.id)
-                    .transition(skipTransition)
 
                 Spacer(minLength: 22)
 
                 HStack(alignment: .center, spacing: 12) {
                     titleBlock(track, big: true)
-                        .id(track.id)
-                        .transition(.opacity)
                     Spacer(minLength: 0)
                     favoriteAndMenu(track, isFavorite: isFavorite)
                 }
@@ -1069,6 +1163,9 @@ struct NowPlayingView: View {
                         player.seek(to: scrubValue)
                         // Dejamos un instante para que el reproductor llegue a la nueva posición.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrubbing = false }
+                    },
+                    onDragging: { on in
+                        withAnimation(.easeOut(duration: 0.2)) { barActive = on }
                     }
                 )
                 HStack {
@@ -1076,8 +1173,9 @@ struct NowPlayingView: View {
                     Spacer()
                     Text("−" + formatTime(max(0, total - shown)))
                 }
-                .font(.inter(14, .medium))
-                .foregroundStyle(muted)
+                .font(.inter(14, barActive ? .bold : .medium))
+                .foregroundStyle(barActive ? Color.white : muted)
+                .scaleEffect(barActive ? 1.06 : 1, anchor: .center)
             }
             .padding(.horizontal, 23)
 
@@ -1291,14 +1389,14 @@ struct QueueList: View {
         List {
             ForEach(Array(player.upNext.enumerated()), id: \.offset) { offset, t in
                 Button { player.jumpToUpNext(offset) } label: {
-                    HStack(spacing: 16) {
-                        ArtworkView(track: t, size: 68, radius: 8)
-                        VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 12) {
+                        ArtworkView(track: t, size: 46, radius: 6)
+                        VStack(alignment: .leading, spacing: 1) {
                             Text(t.title)
-                                .font(.inter(20, .regular)).tracking(-0.5)
+                                .font(.inter(16, .regular)).tracking(-0.3)
                                 .foregroundStyle(.white).lineLimit(1)
                             Text(t.artist.isEmpty ? "Artista desconocido" : t.artist)
-                                .font(.inter(17, .regular)).tracking(-0.3)
+                                .font(.inter(13, .regular)).tracking(-0.2)
                                 .foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -1308,7 +1406,7 @@ struct QueueList: View {
                 .buttonStyle(.plain)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 6, leading: 23, bottom: 6, trailing: 12))
+                .listRowInsets(EdgeInsets(top: 3, leading: 23, bottom: 3, trailing: 12))
             }
             .onMove { source, destination in
                 player.moveUpNext(from: source, to: destination)
@@ -1344,6 +1442,14 @@ struct SettingsView: View {
     @State private var showEQ = false
     @State private var showTools = false
     var embedded = false
+
+    private func starPreview(_ style: StarStyle) -> Color {
+        switch style {
+        case .theme: return themes.theme.bright
+        case .white: return .white
+        case .gold: return Color(red: 1.0, green: 0.80, blue: 0.20)
+        }
+    }
 
     var body: some View {
         if embedded {
@@ -1417,6 +1523,39 @@ struct SettingsView: View {
                                 .font(.inter(15, .semibold))
                                 .foregroundStyle(Palette.secondaryText)
                                 .padding(.top, 6)
+
+                            Text("Estrellas de favoritas")
+                                .font(.inter(18, .bold)).tracking(-0.4)
+                                .foregroundStyle(.white)
+                                .padding(.top, 16)
+                            Text("Elige de qué color se ven en tus listas.")
+                                .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                            HStack(spacing: 10) {
+                                ForEach(StarStyle.allCases) { style in
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.2)) { themes.starStyle = style }
+                                    } label: {
+                                        VStack(spacing: 6) {
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 22))
+                                                .foregroundStyle(starPreview(style))
+                                            Text(style.title)
+                                                .font(.inter(13, .semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1).minimumScaleFactor(0.8)
+                                        }
+                                        .frame(maxWidth: .infinity).frame(height: 66)
+                                        .background(Color.white.opacity(0.08),
+                                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .stroke(Color.white, lineWidth: themes.starStyle == style ? 2.5 : 0)
+                                        )
+                                    }
+                                    .buttonStyle(PressScaleStyle())
+                                }
+                            }
+                            .padding(.top, 4)
                         }
 
                         SettingsCard {
@@ -1459,7 +1598,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN 2.8")
+                                        subtitle: "JYVEN 1.1.3")
                         }
 
                         BottomSpacer()
@@ -1766,38 +1905,93 @@ struct LyricsSearchSheet: View {
 }
 
 
-// MARK: - Botón de saltar canción con animación
+// MARK: - Botón de saltar canción (como Apple Music)
 
-/// Al tocarlo, el icono se desliza hacia el lado al que se salta y vuelve con un pequeño rebote.
+/// Al tocarlo aparece un círculo claro detrás del icono y el icono se encoge un poco.
+struct SkipPressStyle: ButtonStyle {
+    let size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        ZStack {
+            Circle()
+                .fill(Color.white.opacity(0.22))
+                .frame(width: size * 1.7, height: size * 1.7)
+                .scaleEffect(configuration.isPressed ? 1 : 0.55)
+                .opacity(configuration.isPressed ? 1 : 0)
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 0.86 : 1)
+        }
+        .animation(.easeOut(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
 struct SkipButton: View {
     let forward: Bool
     let size: CGFloat
     let action: () -> Void
 
-    @State private var offset: CGFloat = 0
-    @State private var stretch: CGFloat = 1
-
     var body: some View {
         Button {
             Haptics.tap()
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { action() }
-            let dir: CGFloat = forward ? 1 : -1
-            withAnimation(.easeOut(duration: 0.1)) {
-                offset = dir * size * 0.4
-                stretch = 1.1
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.5)) {
-                    offset = 0
-                    stretch = 1
-                }
-            }
+            action()
         } label: {
             Image(systemName: forward ? "forward.fill" : "backward.fill")
                 .font(.system(size: size))
-                .offset(x: offset)
-                .scaleEffect(stretch)
+        }
+        .buttonStyle(SkipPressStyle(size: size))
+    }
+}
+
+// MARK: - Estrella de favorito con "pop" como en Apple Music
+
+struct StarButton: View {
+    let isFavorite: Bool
+    let action: () -> Void
+    @State private var pop = false
+
+    var body: some View {
+        Button {
+            action()
+            withAnimation(.spring(response: 0.18, dampingFraction: 0.5)) { pop = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) { pop = false }
+            }
+        } label: {
+            Image(systemName: isFavorite ? "star.fill" : "star")
+                .font(.system(size: 24, weight: .regular))
+                .foregroundStyle(.white)
+                .scaleEffect(pop ? 1.45 : 1)
+                .rotationEffect(.degrees(pop && !isFavorite ? -12 : (pop ? 12 : 0)))
         }
         .buttonStyle(PressScaleStyle())
+    }
+}
+
+
+// MARK: - Orden de las canciones en Inicio
+
+enum HomeSort: String, CaseIterable, Identifiable {
+    case recent, title, artist, duration, mostPlayed
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .recent: return "Recién añadidas"
+        case .title: return "Alfabético"
+        case .artist: return "Artista (A–Z)"
+        case .duration: return "Duración"
+        case .mostPlayed: return "Más escuchadas"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .recent: return "clock"
+        case .title: return "textformat.abc"
+        case .artist: return "music.mic"
+        case .duration: return "timer"
+        case .mostPlayed: return "flame"
+        }
     }
 }
