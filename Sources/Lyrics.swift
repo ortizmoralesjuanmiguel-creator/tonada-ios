@@ -75,7 +75,7 @@ final class LyricsStore: ObservableObject {
             guard let url = comps?.url else { continue }
             var request = URLRequest(url: url)
             request.timeoutInterval = 15
-            request.setValue("JYVEN/2.6", forHTTPHeaderField: "User-Agent")
+            request.setValue("JYVEN/2.8", forHTTPHeaderField: "User-Agent")
             guard let (data, _) = try? await URLSession.shared.data(for: request),
                   let items = try? JSONDecoder().decode([Item].self, from: data) else { continue }
             let list: [LyricCandidate] = items.compactMap { it in
@@ -199,7 +199,7 @@ final class LyricsStore: ObservableObject {
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
-        request.setValue("JYVEN/2.6", forHTTPHeaderField: "User-Agent")
+        request.setValue("JYVEN/2.8", forHTTPHeaderField: "User-Agent")
 
         guard let (data, _) = try? await URLSession.shared.data(for: request),
               let results = try? JSONDecoder().decode([Item].self, from: data),

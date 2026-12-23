@@ -573,13 +573,15 @@ struct PlayPauseShape: Shape {
         set { progress = newValue }
     }
 
+    // El triángulo se forma con dos piezas que se solapan un poco (sin costura).
+    // La punta tiene dos puntos muy juntos para que ninguna pieza se colapse del todo.
     private static let playLeft: [CGPoint] = [
-        CGPoint(x: 0.08, y: 0), CGPoint(x: 0.5, y: 0.233),
-        CGPoint(x: 0.5, y: 0.767), CGPoint(x: 0.08, y: 1)
+        CGPoint(x: 0.08, y: 0), CGPoint(x: 0.52, y: 0.247),
+        CGPoint(x: 0.52, y: 0.753), CGPoint(x: 0.08, y: 1)
     ]
     private static let playRight: [CGPoint] = [
-        CGPoint(x: 0.5, y: 0.233), CGPoint(x: 0.98, y: 0.5),
-        CGPoint(x: 0.98, y: 0.5), CGPoint(x: 0.5, y: 0.767)
+        CGPoint(x: 0.50, y: 0.236), CGPoint(x: 0.97, y: 0.48),
+        CGPoint(x: 0.97, y: 0.52), CGPoint(x: 0.50, y: 0.764)
     ]
     private static let pauseLeft: [CGPoint] = [
         CGPoint(x: 0.18, y: 0), CGPoint(x: 0.40, y: 0),
@@ -615,12 +617,15 @@ struct PlayPauseIcon: View {
         let shape = PlayPauseShape(progress: isPlaying ? 1 : 0)
         ZStack {
             shape.fill()
-            shape.stroke(style: StrokeStyle(lineWidth: size * 0.12, lineJoin: .round))
+            shape.stroke(style: StrokeStyle(lineWidth: size * 0.1, lineJoin: .round))
         }
-        .frame(width: size * 0.72, height: size * 0.72)
+        // La forma cambia suave y sin rebote (el rebote deformaba el triángulo).
+        .animation(.easeInOut(duration: 0.26), value: isPlaying)
+        .frame(width: size * 0.7, height: size * 0.7)
         .frame(width: size, height: size)
+        // Un pequeño "pop" aparte, que no toca la forma.
         .scaleEffect(isPlaying ? 1 : 0.92)
-        .animation(.spring(response: 0.38, dampingFraction: 0.6), value: isPlaying)
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isPlaying)
     }
 }
 

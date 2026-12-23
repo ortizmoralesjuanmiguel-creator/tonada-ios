@@ -660,29 +660,29 @@ struct MiniPlayer: View {
     var body: some View {
         if let track = player.current {
             HStack(spacing: 14) {
-                ArtworkView(track: track, size: 46, radius: 12)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .font(.inter(18, .semibold)).tracking(-0.5)
-                        .foregroundStyle(.white).lineLimit(1)
-                    Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
-                        .font(.inter(15, .medium)).tracking(-0.3)
-                        .foregroundStyle(Palette.secondaryText).lineLimit(1)
+                HStack(spacing: 14) {
+                    ArtworkView(track: track, size: 46, radius: 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.inter(18, .semibold)).tracking(-0.5)
+                            .foregroundStyle(.white).lineLimit(1)
+                        Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
+                            .font(.inter(15, .medium)).tracking(-0.3)
+                            .foregroundStyle(Palette.secondaryText).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .id(track.id)
+                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: player.skipDirection >= 0 ? .trailing : .leading)))
                 Button { player.toggle() } label: {
                     PlayPauseIcon(isPlaying: player.isPlaying, size: 30)
                         .foregroundStyle(.white)
                         .frame(width: 48, height: 48)
                 }
                 .buttonStyle(PressScaleStyle())
-                Button { player.next() } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                }
-                .buttonStyle(PressScaleStyle())
+                SkipButton(forward: true, size: 30, action: { player.next() })
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -883,6 +883,14 @@ struct NowPlayingView: View {
         }
     }
 
+    /// La carátula sale hacia un lado y entra la nueva desde el otro, según se avance o se retroceda.
+    private var skipTransition: AnyTransition {
+        let forward = player.skipDirection >= 0
+        return .asymmetric(
+            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity))
+    }
+
     private func titleBlock(_ track: Track, big: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(track.title)
@@ -990,11 +998,15 @@ struct NowPlayingView: View {
                     .onTapGesture {
                         withAnimation(.easeInOut(duration: 0.3)) { mode = .lyrics }
                     }
+                    .id(track.id)
+                    .transition(skipTransition)
 
                 Spacer(minLength: 22)
 
                 HStack(alignment: .center, spacing: 12) {
                     titleBlock(track, big: true)
+                        .id(track.id)
+                        .transition(.opacity)
                     Spacer(minLength: 0)
                     favoriteAndMenu(track, isFavorite: isFavorite)
                 }
@@ -1031,21 +1043,15 @@ struct NowPlayingView: View {
             Spacer(minLength: 14)
 
             HStack(spacing: 0) {
-                Button { player.previous() } label: {
-                    Image(systemName: "backward.fill").font(.system(size: 42))
-                }
-                .buttonStyle(PressScaleStyle())
-                .frame(maxWidth: .infinity)
+                SkipButton(forward: false, size: 42, action: { player.previous() })
+                    .frame(maxWidth: .infinity)
                 Button { player.toggle() } label: {
                     PlayPauseIcon(isPlaying: player.isPlaying, size: 78)
                 }
                 .buttonStyle(PressScaleStyle())
                 .frame(maxWidth: .infinity)
-                Button { player.next() } label: {
-                    Image(systemName: "forward.fill").font(.system(size: 42))
-                }
-                .buttonStyle(PressScaleStyle())
-                .frame(maxWidth: .infinity)
+                SkipButton(forward: true, size: 42, action: { player.next() })
+                    .frame(maxWidth: .infinity)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 23)
@@ -1401,7 +1407,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN 2.6")
+                                        subtitle: "JYVEN 2.8")
                         }
 
                         BottomSpacer()
@@ -1577,15 +1583,11 @@ struct LyricsFullScreen: View {
                     .frame(maxHeight: .infinity)
 
                 HStack(spacing: 46) {
-                    Button { player.previous() } label: {
-                        Image(systemName: "backward.fill").font(.system(size: 30))
-                    }
+                    SkipButton(forward: false, size: 30, action: { player.previous() })
                     Button { player.toggle() } label: {
                         PlayPauseIcon(isPlaying: player.isPlaying, size: 40)
                     }
-                    Button { player.next() } label: {
-                        Image(systemName: "forward.fill").font(.system(size: 30))
-                    }
+                    SkipButton(forward: true, size: 30, action: { player.next() })
                 }
                 .foregroundStyle(.white)
                 .buttonStyle(PressScaleStyle())
@@ -1708,5 +1710,41 @@ struct LyricsSearchSheet: View {
         results = await lyrics.candidates(title: title, artist: artist)
         loading = false
         searched = true
+    }
+}
+
+
+// MARK: - Botón de saltar canción con animación
+
+/// Al tocarlo, el icono se desliza hacia el lado al que se salta y vuelve con un pequeño rebote.
+struct SkipButton: View {
+    let forward: Bool
+    let size: CGFloat
+    let action: () -> Void
+
+    @State private var offset: CGFloat = 0
+    @State private var stretch: CGFloat = 1
+
+    var body: some View {
+        Button {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { action() }
+            let dir: CGFloat = forward ? 1 : -1
+            withAnimation(.easeOut(duration: 0.1)) {
+                offset = dir * size * 0.4
+                stretch = 1.1
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.5)) {
+                    offset = 0
+                    stretch = 1
+                }
+            }
+        } label: {
+            Image(systemName: forward ? "forward.fill" : "backward.fill")
+                .font(.system(size: size))
+                .offset(x: offset)
+                .scaleEffect(stretch)
+        }
+        .buttonStyle(PressScaleStyle())
     }
 }

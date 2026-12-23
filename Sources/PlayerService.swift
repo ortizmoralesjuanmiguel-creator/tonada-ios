@@ -171,6 +171,7 @@ final class PlayerService: ObservableObject {
 
     func jumpToUpNext(_ offset: Int) {
         guard let i = index, i + 1 + offset < queue.count else { return }
+        skipDirection = 1
         index = i + 1 + offset
         startCurrent()
     }
@@ -198,6 +199,7 @@ final class PlayerService: ObservableObject {
 
     func next() {
         guard let i = index, !queue.isEmpty else { return }
+        skipDirection = 1
         index = (i + 1) % queue.count
         startCurrent()
     }
@@ -207,6 +209,7 @@ final class PlayerService: ObservableObject {
         if currentTime > 3 {
             seek(to: 0)
         } else {
+            skipDirection = -1
             index = (i - 1 + queue.count) % queue.count
             startCurrent()
         }
@@ -244,6 +247,7 @@ final class PlayerService: ObservableObject {
     /// Avance automático al terminar una canción (o al empezar la mezcla).
     private func advanceAuto(crossfade: Bool) {
         guard let i = index, !queue.isEmpty else { return }
+        skipDirection = 1
         if repeatMode == .one {
             startCurrent()
             return
@@ -408,6 +412,8 @@ final class PlayerService: ObservableObject {
     }
 
     private var wasPlayingBeforeInterruption = false
+    /// 1 si se avanzó a la siguiente canción, -1 si se volvió a la anterior (para las animaciones).
+    @Published private(set) var skipDirection = 1
     private var statusObserver: NSKeyValueObservation?
     @Published private(set) var failedTrack: Track?
 

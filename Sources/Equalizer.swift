@@ -161,14 +161,14 @@ func makeEQTap(_ processor: EQProcessor) -> MTAudioProcessingTap? {
             proc.process(list, frames: framesOut.pointee)
         }
     )
-    var tapRef: Unmanaged<MTAudioProcessingTap>?
+    var tapRef: MTAudioProcessingTap?
     let status = MTAudioProcessingTapCreate(
         kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapRef)
     guard status == noErr, let tapRef else {
         Unmanaged.passUnretained(processor).release()
         return nil
     }
-    return tapRef.takeRetainedValue()
+    return tapRef
 }
 
 enum EQTap {
