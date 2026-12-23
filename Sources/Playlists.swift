@@ -46,6 +46,41 @@ final class PlaylistStore: ObservableObject {
         save()
     }
 
+    /// Crea una playlist vacía (o con las canciones dadas).
+    @discardableResult
+    func create(name: String, trackIDs: [UUID] = []) -> Playlist {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pl = Playlist(name: clean.isEmpty ? "Nueva playlist" : clean, trackIDs: trackIDs, pending: [])
+        playlists.insert(pl, at: 0)
+        save()
+        return pl
+    }
+
+    func rename(_ id: UUID, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].name = clean
+        save()
+    }
+
+    func addTracks(_ ids: [UUID], to id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        for t in ids where !playlists[i].trackIDs.contains(t) { playlists[i].trackIDs.append(t) }
+        save()
+    }
+
+    func removeTrack(_ trackID: UUID, from id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        playlists[i].trackIDs.removeAll { $0 == trackID }
+        save()
+    }
+
+    /// Une las playlists de una copia de seguridad (sin repetir las que ya existen).
+    func restore(_ list: [Playlist]) {
+        for p in list where !playlists.contains(where: { $0.id == p.id }) { playlists.append(p) }
+        save()
+    }
+
     func tracks(in playlist: Playlist, library: LibraryStore) -> [Track] {
         playlist.trackIDs.compactMap { id in library.tracks.first { $0.id == id } }
     }
@@ -146,16 +181,18 @@ struct PlaylistsScreen: View {
     @EnvironmentObject var store: PlaylistStore
     @EnvironmentObject var library: LibraryStore
     @State private var showImport = false
+    @State private var showNew = false
+    @State private var newName = ""
 
     var body: some View {
         ZStack {
             Backdrop()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Button { showImport = true } label: {
+                    Button { newName = ""; showNew = true } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: "square.and.arrow.down")
-                            Text("Importar desde Apple Music")
+                            Image(systemName: "plus.circle.fill")
+                            Text("Nueva playlist")
                                 .font(.inter(17, .bold)).tracking(-0.3)
                             Spacer()
                         }
@@ -165,8 +202,21 @@ struct PlaylistsScreen: View {
                     }
                     .buttonStyle(PressScaleStyle())
 
+                    Button { showImport = true } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.and.arrow.down")
+                            Text("Importar desde Apple Music")
+                                .font(.inter(17, .bold)).tracking(-0.3)
+                            Spacer()
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18).frame(height: 54)
+                        .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .buttonStyle(PressScaleStyle())
+
                     if store.playlists.isEmpty {
-                        Text("Todavía no tienes playlists. Impórtalas desde Apple Music.")
+                        Text("Todavía no tienes playlists. Crea una con el botón de arriba o impórtalas desde Apple Music.")
                             .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                             .padding(.top, 6)
                     }
@@ -180,7 +230,7 @@ struct PlaylistsScreen: View {
                                     Text(pl.name)
                                         .font(.inter(19, .semibold)).tracking(-0.5)
                                         .foregroundStyle(.white).lineLimit(1)
-                                    Text("\(pl.trackIDs.count) canciones"
+                                    Text("\(store.tracks(in: pl, library: library).count) canciones"
                                          + (pl.pending.isEmpty ? "" : " · \(pl.pending.count) pendientes"))
                                         .font(.inter(15, .medium))
                                         .foregroundStyle(Palette.secondaryText)
@@ -204,6 +254,13 @@ struct PlaylistsScreen: View {
         .sheet(isPresented: $showImport) {
             AppleMusicImportSheet()
         }
+        .alert("Nueva playlist", isPresented: $showNew) {
+            TextField("Nombre", text: $newName)
+            Button("Crear") { store.create(name: newName) }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Ponle un nombre. Después podrás añadirle canciones.")
+        }
     }
 }
 
@@ -214,6 +271,10 @@ struct PlaylistDetailScreen: View {
     @EnvironmentObject var player: PlayerService
     let id: UUID
     @Environment(\.dismiss) private var dismiss
+    @State private var showAdd = false
+    @State private var showRename = false
+    @State private var renameText = ""
+    @State private var editing = false
 
     private var playlist: Playlist? { store.playlists.first { $0.id == id } }
 
@@ -239,8 +300,36 @@ struct PlaylistDetailScreen: View {
                             .buttonStyle(PressScaleStyle())
                         }
 
+                        Button { showAdd = true } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "plus")
+                                Text("Añadir canciones").font(.inter(17, .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity).frame(height: 50)
+                            .background(Palette.card, in: Capsule())
+                        }
+                        .buttonStyle(PressScaleStyle())
+
+                        if list.isEmpty && pl.pending.isEmpty {
+                            Text("Esta playlist está vacía. Toca «Añadir canciones» para elegir de tu biblioteca.")
+                                .font(.inter(16)).foregroundStyle(Palette.secondaryText)
+                        }
+
                         ForEach(list) { t in
-                            TrackRow(track: t, list: list)
+                            HStack(spacing: 8) {
+                                if editing {
+                                    Button {
+                                        withAnimation { store.removeTrack(t.id, from: pl.id) }
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill")
+                                            .font(.system(size: 26))
+                                            .foregroundStyle(.red)
+                                    }
+                                    .buttonStyle(PressScaleStyle())
+                                }
+                                TrackRow(track: t, list: list)
+                            }
                         }
 
                         if !pl.pending.isEmpty {
@@ -293,6 +382,32 @@ struct PlaylistDetailScreen: View {
         .navigationTitle(playlist?.name ?? "Playlist")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button { showAdd = true } label: {
+                        Label("Añadir canciones", systemImage: "plus")
+                    }
+                    Button {
+                        renameText = playlist?.name ?? ""
+                        showRename = true
+                    } label: {
+                        Label("Cambiar nombre", systemImage: "pencil")
+                    }
+                    Button { withAnimation { editing.toggle() } } label: {
+                        Label(editing ? "Terminar" : "Quitar canciones", systemImage: "minus.circle")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+        .sheet(isPresented: $showAdd) { PlaylistTracksSheet(playlistID: id) }
+        .alert("Cambiar nombre", isPresented: $showRename) {
+            TextField("Nombre", text: $renameText)
+            Button("Guardar") { store.rename(id, to: renameText) }
+            Button("Cancelar", role: .cancel) {}
+        }
     }
 }
 

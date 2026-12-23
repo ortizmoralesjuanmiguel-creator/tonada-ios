@@ -337,6 +337,28 @@ final class LibraryStore: ObservableObject {
         return tracks[i]
     }
 
+    /// Recupera datos de una copia de seguridad: actualiza las canciones que ya están
+    /// y añade las que tienen su archivo en la carpeta de música. Devuelve cuántas tocó.
+    @discardableResult
+    func restore(_ backup: [Track]) -> Int {
+        var touched = 0
+        for b in backup {
+            if let i = tracks.firstIndex(where: { $0.fileName == b.fileName }) {
+                tracks[i].title = b.title
+                tracks[i].artist = b.artist
+                tracks[i].album = b.album
+                tracks[i].year = b.year
+                if b.favorite != nil { tracks[i].favorite = b.favorite }
+                touched += 1
+            } else if FileManager.default.fileExists(atPath: b.url.path) {
+                tracks.append(b)
+                touched += 1
+            }
+        }
+        save()
+        return touched
+    }
+
     func toggleFavorite(_ track: Track) {
         guard let i = tracks.firstIndex(where: { $0.id == track.id }) else { return }
         tracks[i].favorite = !tracks[i].isFavorite

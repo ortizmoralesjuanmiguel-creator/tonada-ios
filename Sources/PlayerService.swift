@@ -46,6 +46,71 @@ final class PlayerService: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var seekToken = 0
     private var lastTick: Double?
+    private var inBackground = false
+
+    // Temporizador para dormir
+    @Published private(set) var sleepEnd: Date?
+    @Published private(set) var sleepAtTrackEnd = false
+    private var sleepTask: Task<Void, Never>?
+
+    func setSleep(minutes: Int) {
+        cancelSleep()
+        sleepEnd = Date().addingTimeInterval(Double(minutes) * 60)
+        let nanos = UInt64(minutes) * 60 * 1_000_000_000
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            await self?.fadeOutAndPause()
+        }
+    }
+
+    func sleepAfterTrack() {
+        cancelSleep()
+        sleepAtTrackEnd = true
+    }
+
+    func cancelSleep() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepEnd = nil
+        sleepAtTrackEnd = false
+    }
+
+    private func fadeOutAndPause() async {
+        sleepEnd = nil
+        sleepTask = nil
+        let p = player
+        for step in stride(from: 9, through: 0, by: -1) {
+            p.volume = Float(step) / 10
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        pause()
+        p.volume = 1
+    }
+
+    // Escuchadas recientemente
+    @Published private(set) var recent: [UUID] =
+        (UserDefaults.standard.stringArray(forKey: "recentIDs") ?? []).compactMap { UUID(uuidString: $0) }
+
+    private func noteRecent(_ t: Track) {
+        var list = recent.filter { $0 != t.id }
+        list.insert(t.id, at: 0)
+        recent = Array(list.prefix(30))
+        UserDefaults.standard.set(recent.map { $0.uuidString }, forKey: "recentIDs")
+    }
+    /// La pantalla del reproductor lo activa: solo entonces se refresca el tiempo con precisión.
+    var fineTime = false
+
+    /// Se llama cuando la app pasa a segundo plano o vuelve.
+    func setBackground(_ bg: Bool) {
+        guard bg != inBackground else { return }
+        inBackground = bg
+        if !bg, let t = lastTick { currentTime = t }
+        attachObserver()
+        updateNowPlaying()
+    }
+
+    private var liveTime: Double { inBackground ? (lastTick ?? currentTime) : currentTime }
     /// Se avisa con cada fragmento de tiempo realmente escuchado.
     var onListen: ((Track, Double) -> Void)?
     private var isSeeking = false
@@ -92,8 +157,10 @@ final class PlayerService: ObservableObject {
     private func attachObserver() {
         if let token = timeObserver { observedPlayer?.removeTimeObserver(token) }
         observedPlayer = player
+        // En segundo plano se mira el tiempo mucho menos a menudo para gastar menos batería.
+        let interval: Double = inBackground ? (crossfade ? 1 : 5) : 0.5
         timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            forInterval: CMTime(seconds: interval, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
             let seconds = time.seconds
@@ -247,6 +314,11 @@ final class PlayerService: ObservableObject {
     /// Avance automático al terminar una canción (o al empezar la mezcla).
     private func advanceAuto(crossfade: Bool) {
         guard let i = index, !queue.isEmpty else { return }
+        if sleepAtTrackEnd {
+            cancelSleep()
+            pause()
+            return
+        }
         skipDirection = 1
         if repeatMode == .one {
             startCurrent()
@@ -370,6 +442,7 @@ final class PlayerService: ObservableObject {
         duration = track.duration
         player.play()
         isPlaying = true
+        noteRecent(track)
         updateNowPlaying()
         Task { await loadArtwork(for: track) }
 
@@ -401,11 +474,14 @@ final class PlayerService: ObservableObject {
         guard seconds.isFinite, !isSeeking else { return }
         if isPlaying, let last = lastTick, let t = current {
             let d = seconds - last
-            if d > 0 && d < 2 { onListen?(t, d) }
+            if d > 0 && d < 12 { onListen?(t, d) }
         }
         lastTick = seconds
-        currentTime = seconds
-        if crossfade, !crossfading, isPlaying, repeatMode != .one,
+        // Solo se avisa a la interfaz si el cambio se va a ver (evita redibujar todo cada medio segundo).
+        if !inBackground, abs(seconds - currentTime) >= (fineTime ? 0.2 : 4) {
+            currentTime = seconds
+        }
+        if crossfade, !sleepAtTrackEnd, !crossfading, isPlaying, repeatMode != .one,
            duration >= 15, duration - seconds <= fadeSeconds, seconds > 1, canAutoAdvance {
             advanceAuto(crossfade: true)
         }
@@ -494,7 +570,7 @@ final class PlayerService: ObservableObject {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: liveTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }

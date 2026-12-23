@@ -44,7 +44,8 @@ extension Font {
 // MARK: - Temas
 
 enum AppTheme: String, CaseIterable, Identifiable {
-    case purple, indigo, blue, cyan, teal, green, lime, yellow, orange, red, pink, brown, black, white
+    case purple, indigo, blue, cyan, teal, green, lime, yellow, orange, red, pink, brown, black, white,
+         wine, coral, gold, mint, sky, navy, violet, magenta, olive, slate
 
     var id: String { rawValue }
 
@@ -64,6 +65,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .brown: return "Marrón"
         case .black: return "Negro"
         case .white: return "Blanco"
+        case .wine: return "Vino"
+        case .coral: return "Coral"
+        case .gold: return "Dorado"
+        case .mint: return "Menta"
+        case .sky: return "Cielo"
+        case .navy: return "Azul marino"
+        case .violet: return "Violeta"
+        case .magenta: return "Magenta"
+        case .olive: return "Oliva"
+        case .slate: return "Pizarra"
         }
     }
 
@@ -83,6 +94,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .brown: return (0.45, 0.28, 0.16)
         case .black: return (0.20, 0.20, 0.22)
         case .white: return (0.66, 0.66, 0.70)
+        case .wine: return (0.45, 0.07, 0.20)
+        case .coral: return (0.92, 0.38, 0.32)
+        case .gold: return (0.72, 0.53, 0.10)
+        case .mint: return (0.20, 0.70, 0.52)
+        case .sky: return (0.30, 0.62, 0.95)
+        case .navy: return (0.07, 0.15, 0.42)
+        case .violet: return (0.58, 0.28, 0.90)
+        case .magenta: return (0.78, 0.10, 0.62)
+        case .olive: return (0.40, 0.45, 0.14)
+        case .slate: return (0.32, 0.40, 0.50)
         }
     }
 
@@ -251,6 +272,21 @@ final class ArtworkCache: @unchecked Sendable {
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
         }
+    }
+
+    /// Para la herramienta de portadas: 0 = ya tenía, 1 = encontrada en internet, 2 = no se encontró.
+    func ensureCover(for track: Track) async -> Int {
+        if track.customCover != true, await embedded(for: track, maxPixel: 240) != nil { return 0 }
+        if FileManager.default.fileExists(atPath: track.coverURL.path) { return 0 }
+        setFailed(track.id.uuidString, false)
+        guard let data = await onlineCover(for: track),
+              Self.downsample(data, maxPixel: 240) != nil else { return 2 }
+        try? data.write(to: track.coverURL, options: .atomic)
+        for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
+        }
+        return 1
     }
 
     private func store(_ img: UIImage, key: String) -> UIImage {

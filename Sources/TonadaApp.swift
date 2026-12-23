@@ -14,6 +14,8 @@ struct TonadaApp: App {
     @StateObject private var providers = ProviderStore(
         activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some Scene {
         WindowGroup {
             MainTabs()
@@ -28,6 +30,10 @@ struct TonadaApp: App {
                 .environmentObject(eq)
                 .environmentObject(providers)
                 .tint(themes.theme.bright)
+                .onChange(of: scenePhase) { phase in
+                    player.setBackground(phase != .active)
+                    if phase != .active { stats.save() }
+                }
                 .preferredColorScheme(.dark)
                 .task {
                     telegram.start()

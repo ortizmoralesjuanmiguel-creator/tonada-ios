@@ -40,6 +40,8 @@ final class EQProcessor {
     var sampleRate: Double = 44100
     var interleaved = false
     var isFloat = true
+    /// Ganancia para igualar el volumen entre canciones (1 = sin cambio).
+    var gain: Double = 1
 
     private var version = -1
     private var enabled = false
@@ -100,23 +102,24 @@ final class EQProcessor {
 
     func process(_ list: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
         refresh()
-        guard enabled, isFloat, frames > 0 else { return }
+        let g = Loudness.isOn ? gain : 1.0
+        guard enabled || g != 1.0, isFloat, frames > 0 else { return }
         let buffers = UnsafeMutableAudioBufferListPointer(list)
         if interleaved {
             guard let b = buffers.first, let data = b.mData?.assumingMemoryBound(to: Float.self) else { return }
             let channels = Int(b.mNumberChannels)
             for c in 0..<min(channels, 8) {
-                run(data + c, stride: channels, frames: frames, channel: c)
+                run(data + c, stride: channels, frames: frames, channel: c, gain: g)
             }
         } else {
             for (c, b) in buffers.enumerated() where c < 8 {
                 guard let data = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
-                run(data, stride: 1, frames: frames, channel: c)
+                run(data, stride: 1, frames: frames, channel: c, gain: g)
             }
         }
     }
 
-    private func run(_ p: UnsafeMutablePointer<Float>, stride: Int, frames: Int, channel: Int) {
+    private func run(_ p: UnsafeMutablePointer<Float>, stride: Int, frames: Int, channel: Int, gain: Double) {
         let base = state + channel * 20
         for n in 0..<frames {
             var x = Double(p[n * stride])
@@ -128,7 +131,7 @@ final class EQProcessor {
                 z[1] = c[2] * x - c[4] * y
                 x = y
             }
-            x *= preamp
+            x *= preamp * gain
             p[n * stride] = Float(max(-1, min(1, x)))
         }
     }
@@ -176,8 +179,12 @@ enum EQTap {
     @MainActor
     static func attach(to item: AVPlayerItem) {
         Task {
+            let proc = EQProcessor()
             guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
-                  let tap = makeEQTap(EQProcessor()) else { return }
+                  let tap = makeEQTap(proc) else { return }
+            if let url = (item.asset as? AVURLAsset)?.url {
+                Task { proc.gain = await Loudness.gain(for: url) }
+            }
             let params = AVMutableAudioMixInputParameters(track: track)
             params.audioTapProcessor = tap
             let mix = AVMutableAudioMix()

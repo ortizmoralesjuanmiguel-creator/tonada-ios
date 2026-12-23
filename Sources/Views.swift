@@ -180,6 +180,10 @@ struct HomeView: View {
 
     private var q: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
+    private var recentTracks: [Track] {
+        player.recent.compactMap { id in library.tracks.first { $0.id == id } }.prefix(6).map { $0 }
+    }
+
     private var shown: [Track] {
         guard !q.isEmpty else { return library.tracks }
         return library.tracks.filter {
@@ -220,6 +224,15 @@ struct HomeView: View {
                                             .foregroundStyle(Palette.secondaryText)
                                     }
                                     .buttonStyle(PressScaleStyle())
+                                }
+                            }
+                        }
+
+                        if q.isEmpty, !recentTracks.isEmpty {
+                            LazyVStack(alignment: .leading, spacing: 18) {
+                                SectionTitle(text: "Escuchadas recientemente")
+                                ForEach(recentTracks) { t in
+                                    TrackRow(track: t, list: recentTracks)
                                 }
                             }
                         }
@@ -297,6 +310,7 @@ struct TrackRow: View {
     let track: Track
     let list: [Track]
     @State private var showEdit = false
+    @State private var showAddPlaylist = false
 
     var body: some View {
         let isCurrent = player.current?.id == track.id
@@ -342,6 +356,9 @@ struct TrackRow: View {
                 Button { player.addToQueue(track) } label: {
                     Label("Añadir al final de la cola", systemImage: "text.append")
                 }
+                Button { showAddPlaylist = true } label: {
+                    Label("Añadir a playlist", systemImage: "text.badge.plus")
+                }
                 Button { showEdit = true } label: {
                     Label("Editar información", systemImage: "pencil")
                 }
@@ -360,6 +377,9 @@ struct TrackRow: View {
             }
         }
         .sheet(isPresented: $showEdit) { EditTrackSheet(track: track) }
+        .background(Color.clear.sheet(isPresented: $showAddPlaylist) {
+            AddToPlaylistSheet(trackIDs: [track.id])
+        })
     }
 }
 
@@ -674,7 +694,7 @@ struct MiniPlayer: View {
                 }
                 .id(track.id)
                 .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: player.skipDirection >= 0 ? .trailing : .leading)))
-                Button { player.toggle() } label: {
+                Button { Haptics.tap(); player.toggle() } label: {
                     PlayPauseIcon(isPlaying: player.isPlaying, size: 30)
                         .foregroundStyle(.white)
                         .frame(width: 48, height: 48)
@@ -807,6 +827,7 @@ struct NowPlayingView: View {
     @State private var showShare = false
     @State private var showEQ = false
     @State private var showLyricSearch = false
+    @State private var showAddPlaylist = false
     @State private var showLyricsFull = false
     @State private var showEdit = false
     @StateObject private var volume = VolumeController()
@@ -839,6 +860,8 @@ struct NowPlayingView: View {
         }
         .overlay(HiddenVolumeHost(controller: volume).frame(width: 1, height: 1).allowsHitTesting(false),
                  alignment: .topLeading)
+        .onAppear { player.fineTime = true }
+        .onDisappear { player.fineTime = false }
         .task(id: player.current?.id) { await updateTint() }
         .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
             Task { await updateTint() }
@@ -867,6 +890,9 @@ struct NowPlayingView: View {
             if let t = player.current { EditTrackSheet(track: t) }
         }
         .sheet(isPresented: $showEQ) { EqualizerView() }
+        .sheet(isPresented: $showAddPlaylist) {
+            if let t = player.current { AddToPlaylistSheet(trackIDs: [t.id]) }
+        }
         .sheet(isPresented: $showLyricSearch) {
             if let t = player.current { LyricsSearchSheet(track: t) }
         }
@@ -904,7 +930,7 @@ struct NowPlayingView: View {
 
     private func favoriteAndMenu(_ track: Track, isFavorite: Bool) -> some View {
         HStack(spacing: 22) {
-            Button { library.toggleFavorite(track) } label: {
+            Button { Haptics.tap(); library.toggleFavorite(track) } label: {
                 Image(systemName: isFavorite ? "star.fill" : "star")
                     .font(.system(size: 24, weight: .regular))
                     .foregroundStyle(.white)
@@ -923,6 +949,18 @@ struct NowPlayingView: View {
                 }
                 Button("Compartir", systemImage: "square.and.arrow.up") { showShare = true }
                 Button("Editar información", systemImage: "pencil") { showEdit = true }
+                Button("Añadir a playlist", systemImage: "text.badge.plus") { showAddPlaylist = true }
+                Menu {
+                    ForEach([15, 30, 45, 60, 90], id: \.self) { m in
+                        Button("\(m) minutos") { player.setSleep(minutes: m) }
+                    }
+                    Button("Al terminar la canción") { player.sleepAfterTrack() }
+                    if player.sleepEnd != nil || player.sleepAtTrackEnd {
+                        Button("Desactivar", role: .destructive) { player.cancelSleep() }
+                    }
+                } label: {
+                    Label("Temporizador", systemImage: "moon.zzz")
+                }
                 Button("Ecualizador", systemImage: "slider.vertical.3") { showEQ = true }
                 Button("Buscar letra", systemImage: "text.magnifyingglass") { showLyricSearch = true }
                 Button("Cerrar", systemImage: "chevron.down") { dismiss() }
@@ -974,6 +1012,9 @@ struct NowPlayingView: View {
             } else if mode == .lyrics {
                 HStack(spacing: 14) {
                     ArtworkView(track: track, size: 56, radius: 8)
+                        .onTapGesture {
+                            withAnimation(.easeInOut(duration: 0.3)) { mode = .artwork }
+                        }
                     titleBlock(track, big: false)
                     Spacer(minLength: 0)
                     favoriteAndMenu(track, isFavorite: isFavorite)
@@ -1045,7 +1086,7 @@ struct NowPlayingView: View {
             HStack(spacing: 0) {
                 SkipButton(forward: false, size: 42, action: { player.previous() })
                     .frame(maxWidth: .infinity)
-                Button { player.toggle() } label: {
+                Button { Haptics.tap(); player.toggle() } label: {
                     PlayPauseIcon(isPlaying: player.isPlaying, size: 78)
                 }
                 .buttonStyle(PressScaleStyle())
@@ -1301,6 +1342,7 @@ struct SettingsView: View {
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var eq: EQStore
     @State private var showEQ = false
+    @State private var showTools = false
     var embedded = false
 
     var body: some View {
@@ -1393,6 +1435,16 @@ struct SettingsView: View {
                                             subtitle: "Inicia sesión desde la pestaña Buscar")
                             }
                         }
+
+                        SettingsCard {
+                            Button { showTools = true } label: {
+                                SettingsRow(icon: "wrench.and.screwdriver.fill", title: "Herramientas",
+                                            subtitle: "Editar varias, duplicadas, portadas, copia de seguridad, volumen y vibración",
+                                            chevron: true)
+                            }
+                            .buttonStyle(PressScaleStyle())
+                        }
+                        .sheet(isPresented: $showTools) { ToolsSheet() }
 
                         SettingsCard {
                             SettingsRow(icon: "folder.fill", title: "Tu música",
@@ -1584,7 +1636,7 @@ struct LyricsFullScreen: View {
 
                 HStack(spacing: 46) {
                     SkipButton(forward: false, size: 30, action: { player.previous() })
-                    Button { player.toggle() } label: {
+                    Button { Haptics.tap(); player.toggle() } label: {
                         PlayPauseIcon(isPlaying: player.isPlaying, size: 40)
                     }
                     SkipButton(forward: true, size: 30, action: { player.next() })
@@ -1727,6 +1779,7 @@ struct SkipButton: View {
 
     var body: some View {
         Button {
+            Haptics.tap()
             withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { action() }
             let dir: CGFloat = forward ? 1 : -1
             withAnimation(.easeOut(duration: 0.1)) {
