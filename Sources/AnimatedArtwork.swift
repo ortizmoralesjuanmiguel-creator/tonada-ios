@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 import UIKit
 
-/// Crea un vídeo corto en bucle a partir de la carátula (zoom y desplazamiento suaves).
+/// Crea un vídeo corto en bucle a partir de la carátula (la imagen queda quieta, sin movimiento).
 /// iOS lo usa para mostrar la carátula a pantalla completa en la pantalla de bloqueo.
 final class AnimatedArtMaker: @unchecked Sendable {
     static let shared = AnimatedArtMaker()
@@ -24,8 +24,9 @@ final class AnimatedArtMaker: @unchecked Sendable {
 
     static func size(tall: Bool) -> (w: Int, h: Int) { tall ? (720, 960) : (720, 720) }
 
-    private static let loopSeconds = 10.0
-    private static let fps = 24
+    // Vídeo sin movimiento: todos los fotogramas son iguales (iOS exige un vídeo, pero no se mueve nada).
+    private static let loopSeconds = 2.0
+    private static let fps = 12
 
     /// Primer fotograma del vídeo (se usa mientras el vídeo carga).
     func previewImage(cover: UIImage, tall: Bool) -> UIImage? {
@@ -43,7 +44,7 @@ final class AnimatedArtMaker: @unchecked Sendable {
 
     /// Devuelve la ruta del vídeo (lo crea la primera vez y lo guarda para después).
     func video(for track: Track, cover: UIImage, tall: Bool) async -> URL? {
-        let name = "\(track.id.uuidString)-\(tall ? "3x4b" : "1x1").mp4"
+        let name = "\(track.id.uuidString)-\(tall ? "3x4s" : "1x1s").mp4"
         let url = Self.dir.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         guard let cg = cover.cgImage else { return nil }
@@ -58,8 +59,8 @@ final class AnimatedArtMaker: @unchecked Sendable {
     private static func draw(_ cg: CGImage, t: Double, tall: Bool, into ctx: CGContext, w: Int, h: Int) {
         let W = CGFloat(w), H = CGFloat(h)
         let cw = CGFloat(cg.width), ch = CGFloat(cg.height)
-        let phase = 2 * Double.pi * t / loopSeconds
-        let zoom = 1.0 + 0.05 * (0.5 - 0.5 * cos(phase))          // de 1.00 a 1.05 y vuelta
+        let phase = 0.0                  // sin movimiento de lado a lado
+        let zoom = 1.0                   // sin zoom
         ctx.setFillColor(UIColor.black.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
         ctx.interpolationQuality = .high
@@ -69,7 +70,7 @@ final class AnimatedArtMaker: @unchecked Sendable {
             let dw = cw * fill, dh = ch * fill
             let ox = dw - W, oy = dh - H
             let x = -ox / 2 + (ox / 2) * 0.8 * CGFloat(sin(phase))
-            let y = -oy / 2 + (oy / 2) * 0.6 * CGFloat(cos(phase))
+            let y = -oy / 2
             ctx.draw(cg, in: CGRect(x: x, y: y, width: dw, height: dh))
             return
         }
@@ -177,7 +178,7 @@ func makeAnimatedInfo(for track: Track, cover: UIImage) -> [String: Any] {
     if keys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork),
        let preview = AnimatedArtMaker.shared.previewImage(cover: cover, tall: true) {
         info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
-            artworkID: "\(track.id.uuidString)-3x4b",
+            artworkID: "\(track.id.uuidString)-3x4s",
             previewImageRequestHandler: { _ in preview },
             videoAssetFileURLRequestHandler: { _ in
                 await AnimatedArtMaker.shared.video(for: track, cover: cover, tall: true)
@@ -187,7 +188,7 @@ func makeAnimatedInfo(for track: Track, cover: UIImage) -> [String: Any] {
     if keys.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork),
        let preview = AnimatedArtMaker.shared.previewImage(cover: cover, tall: false) {
         info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = MPMediaItemAnimatedArtwork(
-            artworkID: "\(track.id.uuidString)-1x1",
+            artworkID: "\(track.id.uuidString)-1x1s",
             previewImageRequestHandler: { _ in preview },
             videoAssetFileURLRequestHandler: { _ in
                 await AnimatedArtMaker.shared.video(for: track, cover: cover, tall: false)

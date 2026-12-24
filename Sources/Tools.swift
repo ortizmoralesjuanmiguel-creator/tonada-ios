@@ -116,16 +116,71 @@ struct LibraryBackup: Codable {
     var playlists: [Playlist]
 }
 
+// MARK: - Opciones de Ajustes: batería, volumen y vibración
+
+struct OptionsCard: View {
+    @EnvironmentObject var themes: ThemeStore
+    @AppStorage("lowPower") private var lowPower = false
+    @AppStorage("autoLowPower") private var autoLowPower = true
+    @State private var normalize = Loudness.isOn
+    @State private var haptics = Haptics.isOn
+
+    var body: some View {
+        SettingsCard {
+                Toggle(isOn: $lowPower) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Modo ahorro de batería")
+                            .font(.inter(18, .semibold)).foregroundStyle(.white)
+                        Text("Quita las animaciones y las búsquedas en internet de portadas y álbumes, y no usa crossfade. La música suena igual.")
+                            .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                    }
+                }
+                .tint(themes.theme.bright)
+                .padding(.bottom, 10)
+
+                Toggle(isOn: $autoLowPower) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Activar solo con el ahorro del iPhone")
+                            .font(.inter(18, .semibold)).foregroundStyle(.white)
+                        Text("Cuando el iPhone entra en modo de ahorro de energía (el icono amarillo de la batería), este modo se enciende solo, y se apaga cuando él sale.")
+                            .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                    }
+                }
+                .tint(themes.theme.bright)
+                .padding(.bottom, 10)
+
+                Toggle(isOn: $normalize) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Igualar volumen")
+                            .font(.inter(18, .semibold)).foregroundStyle(.white)
+                        Text("Las canciones muy fuertes o muy bajas suenan parecido. Se aplica a las canciones que empiecen desde ahora.")
+                            .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                    }
+                }
+                .tint(themes.theme.bright)
+                .onChange(of: normalize) { Loudness.isOn = $0 }
+
+                Toggle(isOn: $haptics) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Vibración suave")
+                            .font(.inter(18, .semibold)).foregroundStyle(.white)
+                        Text("Una pequeña vibración al tocar play, pausa, siguiente y anterior.")
+                            .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                    }
+                }
+                .tint(themes.theme.bright)
+                .onChange(of: haptics) { Haptics.isOn = $0 }
+                .padding(.top, 10)
+            }
+    }
+}
+
 // MARK: - Herramientas (hoja con todas)
 
 struct ToolsSheet: View {
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("lowPower") private var lowPower = false
-    @AppStorage("autoLowPower") private var autoLowPower = true
-    @State private var normalize = Loudness.isOn
-    @State private var haptics = Haptics.isOn
     @State private var showDupes = false
     @State private var showCovers = false
     @State private var showBackup = false
@@ -152,52 +207,6 @@ struct ToolsSheet: View {
                                 "Guarda o recupera tus playlists, favoritas y datos de las canciones.") { showBackup = true }
                     }
 
-                    SettingsCard {
-                        Toggle(isOn: $lowPower) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Modo ahorro de batería")
-                                    .font(.inter(18, .semibold)).foregroundStyle(.white)
-                                Text("Quita las animaciones y las búsquedas en internet de portadas y álbumes, y no usa crossfade. La música suena igual.")
-                                    .font(.inter(15)).foregroundStyle(Palette.secondaryText)
-                            }
-                        }
-                        .tint(themes.theme.bright)
-                        .padding(.bottom, 10)
-
-                        Toggle(isOn: $autoLowPower) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Activar solo con el ahorro del iPhone")
-                                    .font(.inter(18, .semibold)).foregroundStyle(.white)
-                                Text("Cuando el iPhone entra en modo de ahorro de energía (el icono amarillo de la batería), este modo se enciende solo, y se apaga cuando él sale.")
-                                    .font(.inter(15)).foregroundStyle(Palette.secondaryText)
-                            }
-                        }
-                        .tint(themes.theme.bright)
-                        .padding(.bottom, 10)
-
-                        Toggle(isOn: $normalize) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Igualar volumen")
-                                    .font(.inter(18, .semibold)).foregroundStyle(.white)
-                                Text("Las canciones muy fuertes o muy bajas suenan parecido. Se aplica a las canciones que empiecen desde ahora.")
-                                    .font(.inter(15)).foregroundStyle(Palette.secondaryText)
-                            }
-                        }
-                        .tint(themes.theme.bright)
-                        .onChange(of: normalize) { Loudness.isOn = $0 }
-
-                        Toggle(isOn: $haptics) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Vibración suave")
-                                    .font(.inter(18, .semibold)).foregroundStyle(.white)
-                                Text("Una pequeña vibración al tocar play, pausa, siguiente y anterior.")
-                                    .font(.inter(15)).foregroundStyle(Palette.secondaryText)
-                            }
-                        }
-                        .tint(themes.theme.bright)
-                        .onChange(of: haptics) { Haptics.isOn = $0 }
-                        .padding(.top, 10)
-                    }
                     BottomSpacer()
                 }
                 .padding(.horizontal, 24)

@@ -476,6 +476,28 @@ final class TelegramService: ObservableObject {
         }
     }
 
+    /// Una página de audios de TODOS tus chats (para importarlos a la biblioteca).
+    /// `next` vacío significa que ya no hay más.
+    func audioPage(documents: Bool, offset: String) async -> (audios: [BotAudio], next: String)? {
+        guard let client else { return nil }
+        do {
+            let found = try await client.searchMessages(
+                chatList: .chatListMain,
+                chatTypeFilter: nil,
+                filter: documents ? .searchMessagesFilterDocument : .searchMessagesFilterAudio,
+                limit: 100,
+                maxDate: 0,
+                minDate: 0,
+                offset: offset,
+                query: ""
+            )
+            let audios = found.messages.compactMap { BotMessage.make(from: $0).audio }
+            return (audios, found.nextOffset)
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - Descargas
 
     func download(_ audio: BotAudio) async throws -> URL {

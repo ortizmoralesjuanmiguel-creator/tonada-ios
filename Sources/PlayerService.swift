@@ -526,7 +526,12 @@ final class PlayerService: ObservableObject {
         artwork = makeArtwork(img)
         artworkTrackID = track.id
         animatedInfo = [:]
-        // La carátula de la pantalla de bloqueo queda estática (sin movimiento de lado a lado).
+        // Pantalla de bloqueo a pantalla completa (iOS 26 o más nuevo), pero con la imagen quieta.
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !LowPower.isOn {
+            animatedInfo = makeAnimatedInfo(for: track, cover: img)
+        }
+        #endif
         updateNowPlaying()
     }
 
