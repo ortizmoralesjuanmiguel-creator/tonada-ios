@@ -561,6 +561,19 @@ enum AppError: LocalizedError {
 @MainActor
 final class ProviderStore: ObservableObject {
     @Published private(set) var usernames: [String]
+    /// Nombres que tú les pones a los bots y canales (solo se ven en la app).
+    @Published private(set) var aliases: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "providerAliases") as? [String: String] ?? [:]
+
+    /// El nombre que se muestra: el que le pusiste, o su @usuario.
+    func label(_ name: String) -> String { aliases[name] ?? ("@" + name) }
+
+    /// Cambia el nombre que se muestra. Vacío = volver al @usuario.
+    func rename(_ name: String, to newName: String) {
+        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { aliases.removeValue(forKey: name) } else { aliases[name] = clean }
+        UserDefaults.standard.set(aliases, forKey: "providerAliases")
+    }
 
     init(activeBot: String) {
         var list = UserDefaults.standard.stringArray(forKey: "botProviders") ?? []
@@ -591,6 +604,8 @@ final class ProviderStore: ObservableObject {
 
     func remove(_ name: String) {
         usernames.removeAll { $0 == name }
+        aliases.removeValue(forKey: name)
+        UserDefaults.standard.set(aliases, forKey: "providerAliases")
         persist()
     }
 

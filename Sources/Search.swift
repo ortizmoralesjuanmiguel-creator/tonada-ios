@@ -206,6 +206,7 @@ struct SearchView: View {
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var telegram: TelegramService
     @EnvironmentObject var model: SearchModel
+    @EnvironmentObject var providers: ProviderStore
     @State private var query = ""
 
     private var hasBot: Bool {
@@ -269,7 +270,7 @@ struct SearchView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "cloud")
-                            Text(hasBot ? "@" + ProviderStore.clean(telegram.botUsername) : "Elegir proveedor")
+                            Text(hasBot ? providers.label(ProviderStore.clean(telegram.botUsername)) : "Elegir proveedor")
                                 .lineLimit(1)
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold))
                         }

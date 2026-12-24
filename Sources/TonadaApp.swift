@@ -11,6 +11,7 @@ struct TonadaApp: App {
     @StateObject private var themes = ThemeStore()
     @StateObject private var stats = ListenStats()
     @StateObject private var eq = EQStore()
+    @StateObject private var selection = SelectionModel()
     @StateObject private var providers = ProviderStore(
         activeBot: UserDefaults.standard.string(forKey: "botUsername") ?? "")
 
@@ -31,6 +32,7 @@ struct TonadaApp: App {
                 .environmentObject(themes)
                 .environmentObject(stats)
                 .environmentObject(eq)
+                .environmentObject(selection)
                 .environmentObject(providers)
                 .tint(themes.theme.bright)
                 .onChange(of: scenePhase) { phase in

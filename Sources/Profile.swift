@@ -104,18 +104,24 @@ struct ProfileView: View {
         .padding(.bottom, 34)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(alignment: .top) {
-            ZStack(alignment: .trailing) {
-                RoundedRectangle(cornerRadius: 40, style: .continuous)
-                    .fill(Color.white.opacity(0.07))
-                Text("JYVEN")
-                    .font(.inter(170, .extrabold))
-                    .foregroundStyle(Color.white.opacity(0.05))
-                    .fixedSize()
-                    .rotationEffect(.degrees(90))
-                    .offset(x: 70)
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                ZStack {
+                    RoundedRectangle(cornerRadius: 40, style: .continuous)
+                        .fill(Color.white.opacity(0.07))
+                        .frame(width: w, height: h + 400)
+                        .position(x: w / 2, y: (h - 400) / 2)
+                    Text("JYVEN")
+                        .font(.inter(170, .extrabold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.1)
+                        .foregroundStyle(Color.white.opacity(0.06))
+                        .frame(width: h * 0.9)
+                        .rotationEffect(.degrees(90))
+                        .position(x: w - 62, y: h / 2)
+                }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
-            .padding(.top, -400)
         }
     }
 

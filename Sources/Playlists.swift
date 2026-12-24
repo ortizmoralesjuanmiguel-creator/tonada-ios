@@ -380,7 +380,7 @@ struct PlaylistDetailScreen: View {
                             .frame(height: CGFloat(list.count) * 54 + 12)
                         } else {
                             ForEach(list) { t in
-                                TrackRow(track: t, list: list)
+                                TrackRow(track: t, list: list, compact: true)
                             }
                         }
 

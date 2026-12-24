@@ -27,9 +27,11 @@ struct MainTabs: View {
                 ProfileView(active: tab == .settings).tabLayer(tab == .settings)
             }
 
-            VStack(spacing: 10) {
+            VStack(spacing: 0) {
+                SelectionBar()
                 if player.current != nil {
                     MiniPlayer(onTap: { showNowPlaying = true })
+                        .padding(.bottom, 10)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 TabPill(selection: $tab)
@@ -208,6 +210,30 @@ struct HomeView: View {
         }
     }
 
+    /// Orden alfabético (por título o por artista): se agrupa por letra.
+    private var grouped: Bool { sort == .title || sort == .artist }
+
+    private func letter(for t: Track) -> String {
+        let raw = sort == .artist ? t.artist : t.title
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .uppercased()
+        guard let c = s.first, c.isLetter else { return "#" }
+        return String(c)
+    }
+
+    private var sections: [(letter: String, tracks: [Track])] {
+        guard grouped else { return [] }
+        var dict: [String: [Track]] = [:]
+        for t in shown { dict[letter(for: t), default: []].append(t) }
+        let keys = dict.keys.sorted { a, b in
+            if a == "#" { return false }
+            if b == "#" { return true }
+            return a < b
+        }
+        return keys.map { ($0, dict[$0] ?? []) }
+    }
+
     private var shown: [Track] {
         guard !q.isEmpty else { return sorted(library.tracks) }
         return sorted(library.tracks.filter {
@@ -217,6 +243,7 @@ struct HomeView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ZStack {
             Backdrop(glow: true)
             ScrollView {
@@ -252,7 +279,7 @@ struct HomeView: View {
                             }
                         }
 
-                        LazyVStack(alignment: .leading, spacing: 18) {
+                        LazyVStack(alignment: .leading, spacing: 0) {
                             Button { goTo(.library) } label: {
                                 HStack {
                                     SectionTitle(text: "Tus canciones")
@@ -266,6 +293,7 @@ struct HomeView: View {
                                 }
                             }
                             .buttonStyle(PressScaleStyle())
+                            .padding(.bottom, 18)
 
                             Button {
                                 guard let first = library.tracks.randomElement() else { return }
@@ -282,6 +310,7 @@ struct HomeView: View {
                                 .background(themes.theme.bright, in: Capsule())
                             }
                             .buttonStyle(PressScaleStyle())
+                            .padding(.bottom, 18)
 
                             Menu {
                                 Picker("Ordenar por", selection: $sortRaw) {
@@ -300,13 +329,27 @@ struct HomeView: View {
                                 .padding(.horizontal, 16).frame(height: 40)
                                 .background(Palette.field, in: Capsule())
                             }
+                            .padding(.bottom, 14)
 
                             if shown.isEmpty {
                                 Text("No hay resultados.")
                                     .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                             }
-                            ForEach(shown) { t in
-                                TrackRow(track: t, list: shown)
+                            if grouped {
+                                ForEach(sections, id: \.letter) { sec in
+                                    Text(sec.letter)
+                                        .font(.inter(22, .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.top, 18).padding(.bottom, 6)
+                                        .id("sec-\(sec.letter)")
+                                    ForEach(sec.tracks) { t in
+                                        TrackRow(track: t, list: shown, compact: true)
+                                    }
+                                }
+                            } else {
+                                ForEach(shown) { t in
+                                    TrackRow(track: t, list: shown, compact: true)
+                                }
                             }
                         }
                     }
@@ -316,6 +359,53 @@ struct HomeView: View {
                 .padding(.horizontal, 24)
             }
             .scrollDismissesKeyboard(.interactively)
+
+            if grouped && !sections.isEmpty {
+                IndexBar(letters: sections.map { $0.letter }, color: themes.theme.bright) { l in
+                    proxy.scrollTo("sec-\(l)", anchor: .top)
+                }
+            }
+        }
+        }
+    }
+}
+
+/// Barra con las letras a la derecha: toca o arrastra para saltar a esa letra.
+struct IndexBar: View {
+    let letters: [String]
+    let color: Color
+    let onSelect: (String) -> Void
+    @State private var last = ""
+
+    private let step: CGFloat = 16
+
+    var body: some View {
+        HStack {
+            Spacer()
+            VStack(spacing: 0) {
+                ForEach(letters, id: \.self) { l in
+                    Text(l)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(color)
+                        .frame(width: 22, height: step)
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { v in
+                        let i = min(max(Int((v.location.y - 4) / step), 0), letters.count - 1)
+                        let l = letters[i]
+                        if l != last {
+                            last = l
+                            Haptics.tap(.light)
+                            onSelect(l)
+                        }
+                    }
+                    .onEnded { _ in last = "" }
+            )
+            .padding(.trailing, 1)
         }
     }
 }
@@ -356,12 +446,19 @@ struct TrackRow: View {
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
+    @EnvironmentObject var selection: SelectionModel
     let track: Track
     let list: [Track]
+    /// Estilo tipo Apple Music: portada pequeña, letra más fina y línea entre canciones.
+    var compact = false
     @State private var showEdit = false
     @State private var showAddPlaylist = false
     @State private var dragX: CGFloat = 0
     @State private var crossed = false
+    @State private var swiping = false
+
+    /// Cuánto hay que deslizar (ya con la zona muerta) para que se active.
+    private let armAt: CGFloat = 64
 
     /// Deslizar a la derecha = favorita; a la izquierda = añadir al final de la cola.
     var body: some View {
@@ -375,31 +472,49 @@ struct TrackRow: View {
             }
             .font(.system(size: 24, weight: .semibold))
             .foregroundStyle(themes.starColor)
+            .scaleEffect(crossed ? 1.25 : 0.9)
+            .opacity(crossed ? 1 : 0.55)
+            .animation(.easeOut(duration: 0.12), value: crossed)
             .padding(.horizontal, 10)
 
             rowContent
                 .offset(x: dragX)
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 24)
+                    DragGesture(minimumDistance: 16)
                         .onChanged { v in
-                            guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
-                            dragX = max(-120, min(120, v.translation.width * 0.7))
-                            let past = abs(dragX) >= 60
+                            guard !selection.active else { return }
+                            let w = v.translation.width
+                            guard abs(w) > abs(v.translation.height) * 1.5 else { return }
+                            swiping = true
+                            // Zona muerta de 28 pt: un deslizamiento corto no mueve nada.
+                            let moved = max(0, abs(w) - 28) * 0.8
+                            dragX = (w >= 0 ? 1 : -1) * min(moved, 100)
+                            let past = abs(dragX) >= armAt
                             if past != crossed {
                                 crossed = past
-                                if past { Haptics.tap(.medium) }
+                                Haptics.tap(past ? .medium : .light)
                             }
                         }
                         .onEnded { _ in
-                            if dragX >= 60 {
+                            // Solo cuenta si lo sueltas pasado el punto; si lo devuelves hacia el centro, no pasa nada.
+                            if dragX >= armAt {
                                 library.toggleFavorite(track)
-                            } else if dragX <= -60 {
+                            } else if dragX <= -armAt {
                                 player.addToQueue(track)
                             }
                             crossed = false
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { dragX = 0 }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { swiping = false }
                         }
                 )
+        }
+        .overlay(alignment: .bottom) {
+            if compact {
+                Rectangle()
+                    .fill(Color.white.opacity(0.22))
+                    .frame(height: 0.5)
+                    .padding(.leading, 60)
+            }
         }
     }
 
@@ -408,12 +523,12 @@ struct TrackRow: View {
         let isCurrent = player.current?.id == track.id
 
         HStack(spacing: 8) {
-            Button { player.play(track, in: list) } label: {
-                HStack(spacing: 16) {
-                    ArtworkView(track: track, size: 64, radius: 14)
-                    VStack(alignment: .leading, spacing: 6) {
+            Group {
+                HStack(spacing: compact ? 14 : 16) {
+                    ArtworkView(track: track, size: compact ? 46 : 64, radius: compact ? 7 : 14)
+                    VStack(alignment: .leading, spacing: compact ? 1 : 6) {
                         Text(track.title)
-                            .font(.inter(19, .semibold)).tracking(-0.5)
+                            .font(compact ? .inter(17, .regular) : .inter(19, .semibold)).tracking(compact ? -0.3 : -0.5)
                             .foregroundStyle(isCurrent ? themes.theme.bright : Color.white)
                             .lineLimit(1)
                         HStack(spacing: 6) {
@@ -423,7 +538,7 @@ struct TrackRow: View {
                                     .foregroundStyle(themes.starColor)
                             }
                             Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
-                                .font(.inter(16, .medium)).tracking(-0.3)
+                                .font(compact ? .inter(14, .regular) : .inter(16, .medium)).tracking(-0.3)
                                 .foregroundStyle(Palette.secondaryText)
                                 .lineLimit(1)
                         }
@@ -431,9 +546,33 @@ struct TrackRow: View {
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
+                .onTapGesture {
+                    // Si acabas de deslizar la fila, soltar el dedo no debe reproducir la canción.
+                    guard !swiping else { return }
+                    if selection.active {
+                        Haptics.tap(.light)
+                        selection.toggle(track.id)
+                    } else {
+                        player.play(track, in: list)
+                    }
+                }
+                .onLongPressGesture(minimumDuration: 0.4) {
+                    // Mantener pulsada una canción empieza la selección.
+                    if selection.active {
+                        selection.toggle(track.id)
+                    } else {
+                        Haptics.tap(.medium)
+                        selection.start(track.id)
+                    }
+                }
             }
-            .buttonStyle(PressScaleStyle())
 
+            if selection.active {
+                Image(systemName: selection.ids.contains(track.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 24))
+                    .foregroundStyle(selection.ids.contains(track.id) ? themes.theme.bright : Palette.secondaryText)
+                    .frame(width: 32, height: compact ? 36 : 44)
+            } else {
             Menu {
                 Button { player.play(track, in: list) } label: {
                     Label("Reproducir", systemImage: "play.fill")
@@ -465,9 +604,12 @@ struct TrackRow: View {
                     .rotationEffect(.degrees(90))
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(Palette.secondaryText)
-                    .frame(width: 32, height: 44)
+                    .frame(width: 32, height: compact ? 36 : 44)
+            }
             }
         }
+        .padding(.vertical, compact ? 4 : 0)
+        .background(selection.active && selection.ids.contains(track.id) ? Color.white.opacity(0.10) : Color.clear)
         .sheet(isPresented: $showEdit) { EditTrackSheet(track: track) }
         .background(Color.clear.sheet(isPresented: $showAddPlaylist) {
             AddToPlaylistSheet(trackIDs: [track.id])
@@ -572,7 +714,7 @@ struct LibraryView: View {
                                     .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                             }
                             ForEach(results) { t in
-                                TrackRow(track: t, list: results)
+                                TrackRow(track: t, list: results, compact: true)
                             }
                         } else {
                             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 14) {
@@ -715,7 +857,538 @@ struct TrackListScreen: View {
                             .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                     }
                     ForEach(shown) { t in
-                        TrackRow(track: t, list: shown)
+                        TrackRow(track: t, list: shown, compact: true)
+                    }
+                    BottomSpacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+    }
+}
+
+struct ArtistsView: View {
+    let names: [String]
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(names, id: \.self) { name in
+                        NavigationLink(value: LibraryDest.artist(name)) {
+                            HStack {
+                                Text(name)
+                                    .font(.inter(19, .semibold)).tracking(-0.4)
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(Palette.secondaryText)
+                            }
+                            .padding(.vertical, 14)
+                        }
+                        .buttonStyle(PressScaleStyle())
+                    }
+                    BottomSpacer()
+                }
+                .padding(.horizontal, 24)
+            }
+        }
+        .navigationTitle("Artistas")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+    }
+}
+
+// MARK: - Mini reproductor
+
+struct MiniPlayer: View {
+    @EnvironmentObject var player: PlayerService
+    let onTap: () -> Void
+
+    var body: some View {
+        if let track = player.current {
+            HStack(spacing: 14) {
+                HStack(spacing: 14) {
+                    ArtworkView(track: track, size: 46, radius: 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.inter(18, .semibold)).tracking(-0.5)
+                            .foregroundStyle(.white).lineLimit(1)
+                        Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
+                            .font(.inter(15, .medium)).tracking(-0.3)
+                            .foregroundStyle(Palette.secondaryText).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                Button { Haptics.tap(); player.toggle() } label: {
+                    PlayPauseIcon(isPlaying: player.isPlaying, size: 30)
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                }
+                .buttonStyle(PressScaleStyle())
+                SkipButton(forward: true, size: 30, action: { player.next() })
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Palette.bar, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .stroke(Color.white.opacity(0.06), lineWidth: 1))
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+        }
+    }
+}
+
+// MARK: - Reproductor completo
+
+struct SystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = MPVolumeView(frame: .zero)
+        v.tintColor = .white
+        return v
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+struct RoutePickerButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView(frame: .zero)
+        v.tintColor = UIColor.white.withAlphaComponent(0.6)
+        v.activeTintColor = .white
+        return v
+    }
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+// MARK: - Barra fina (progreso y volumen), como la de Apple Music
+
+struct ThinBar: View {
+    let value: Double                    // 0...1
+    var onChange: (Double) -> Void
+    var onEnd: (Double) -> Void
+    var onDragging: ((Bool) -> Void)? = nil
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { g in
+            let h: CGFloat = dragging ? 14 : 6
+            let w = max(g.size.width, 1)
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.white.opacity(dragging ? 0.30 : 0.22))
+                Rectangle().fill(Color.white.opacity(dragging ? 1 : 0.7))
+                    .frame(width: w * CGFloat(min(max(value, 0), 1)))
+            }
+            .frame(height: h)
+            .clipShape(Capsule())
+            // Al tocarla la barra crece un poco a lo ancho y de alto, como en Apple Music.
+            .scaleEffect(x: dragging ? 1.025 : 1, y: 1, anchor: .center)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        if !dragging {
+                            dragging = true
+                            onDragging?(true)
+                        }
+                        onChange(Double(min(max(v.location.x / w, 0), 1)))
+                    }
+                    .onEnded { v in
+                        dragging = false
+                        onDragging?(false)
+                        onEnd(Double(min(max(v.location.x / w, 0), 1)))
+                    }
+            )
+            .animation(.spring(response: 0.3, dampingFraction: 0.72), value: dragging)
+        }
+        .frame(height: 30)
+    }
+}
+
+/// Controla el volumen del sistema con nuestra propia barra.
+final class VolumeController: ObservableObject {
+    @Published var value: Double
+    private let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    private var observation: NSKeyValueObservation?
+    private var dragging = false
+
+    init() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setActive(true)
+        value = Double(session.outputVolume)
+        observation = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+            DispatchQueue.main.async {
+                guard let self, !self.dragging, let v = change.newValue else { return }
+                self.value = Double(v)
+            }
+        }
+    }
+
+    var hostView: MPVolumeView { view }
+
+    func set(_ v: Double, final: Bool) {
+        dragging = !final
+        value = v
+        if let slider = view.subviews.compactMap({ $0 as? UISlider }).first {
+            slider.value = Float(v)
+        }
+    }
+}
+
+struct HiddenVolumeHost: UIViewRepresentable {
+    let controller: VolumeController
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = controller.hostView
+        v.alpha = 0.011
+        return v
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+struct NowPlayingView: View {
+    @EnvironmentObject var player: PlayerService
+    @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var lyrics: LyricsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var scrubbing = false
+    @State private var barActive = false
+    @State private var scrubValue: Double = 0
+    @State private var tint: Color = Palette.glow
+    @State private var mode: PlayerMode = .artwork
+    @State private var dragY: CGFloat = 0
+    @State private var showShare = false
+    @State private var showEQ = false
+    @State private var showLyricSearch = false
+    @State private var showCoverSearch = false
+    @State private var showAddPlaylist = false
+    @State private var showLyricsFull = false
+    @State private var showEdit = false
+    @StateObject private var volume = VolumeController()
+
+    private let muted = Color.white.opacity(0.6)
+
+    var body: some View {
+        GeometryReader { geo in
+            if let track = player.current {
+                content(track: track, size: geo.size)
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        // El fondo va como "background" para que no altere el diseño de la pantalla.
+        .background {
+            ZStack {
+                Color.black
+                LinearGradient(
+                    stops: [
+                        .init(color: tint, location: 0),
+                        .init(color: tint.opacity(0.7), location: 0.4),
+                        .init(color: tint.opacity(0.25), location: 0.7),
+                        .init(color: Color.black, location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.6), value: tint)
+        }
+        .overlay(HiddenVolumeHost(controller: volume).frame(width: 1, height: 1).allowsHitTesting(false),
+                 alignment: .topLeading)
+        .onAppear { player.fineTime = true }
+        .onDisappear { player.fineTime = false }
+        .task(id: player.current?.id) { await updateTint() }
+        .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
+            Task { await updateTint() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 14)
+                .onChanged { value in
+                    // Con letra o cola abiertas, solo se arrastra desde la parte de arriba.
+                    guard mode == .artwork || value.startLocation.y < 180 else { return }
+                    if value.translation.height > 0 { dragY = value.translation.height }
+                }
+                .onEnded { value in
+                    guard dragY > 0 else { return }
+                    if dragY > 130 || value.predictedEndTranslation.height > 450 {
+                        dismiss()
+                    } else {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
+                    }
+                }
+        )
+        .offset(y: dragY)
+        .sheet(isPresented: $showShare) {
+            if let t = player.current { ShareLyricsSheet(track: t) }
+        }
+        .sheet(isPresented: $showEdit) {
+            if let t = player.current { EditTrackSheet(track: t) }
+        }
+        .sheet(isPresented: $showEQ) { EqualizerView() }
+        .sheet(isPresented: $showAddPlaylist) {
+            if let t = player.current { AddToPlaylistSheet(trackIDs: [t.id]) }
+        }
+        .sheet(isPresented: $showLyricSearch) {
+            if let t = player.current { LyricsSearchSheet(track: t) }
+        }
+        .sheet(isPresented: $showCoverSearch) {
+            if let t = player.current { CoverSearchSheet(track: t) }
+        }
+        .fullScreenCover(isPresented: $showLyricsFull) { LyricsFullScreen() }
+    }
+
+    /// Color de fondo tomado de la carátula.
+    private func updateTint() async {
+        guard let t = player.current else { return }
+        if let img = await ArtworkCache.shared.image(for: t, size: 60), let c = img.coverTint() {
+            if player.current?.id == t.id { tint = Color(c) }
+        } else if player.current?.id == t.id {
+            tint = fallbackTint(for: t)
+        }
+    }
+
+    private func titleBlock(_ track: Track, big: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(track.title)
+                .font(.inter(big ? 24 : 19, .semibold)).tracking(-0.5)
+                .foregroundStyle(.white).lineLimit(1)
+            Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
+                .font(.inter(big ? 24 : 16, .regular)).tracking(-0.5)
+                .foregroundStyle(muted).lineLimit(1)
+        }
+    }
+
+    private func favoriteAndMenu(_ track: Track, isFavorite: Bool) -> some View {
+        HStack(spacing: 22) {
+            StarButton(isFavorite: isFavorite) {
+                Haptics.tap()
+                library.toggleFavorite(track)
+            }
+            TrackMenu(player: player,
+                      sleepOn: player.sleepEnd != nil || player.sleepAtTrackEnd,
+                      showShare: $showShare, showEdit: $showEdit,
+                      showAddPlaylist: $showAddPlaylist, showEQ: $showEQ,
+                      showLyricSearch: $showLyricSearch, showCoverSearch: $showCoverSearch)
+                .equatable()
+        }
+    }
+
+    private func artistName(_ t: Track) -> String {
+        t.artist.isEmpty ? "Artista desconocido" : t.artist
+    }
+
+    private var artistCount: Int { Set(library.tracks.map(artistName)).count }
+
+    private var searching: Bool {
+        !query.trimmingCharacters(in: .whitespaces).isEmpty || filter != .all
+    }
+
+    private var results: [Track] {
+        var list = library.tracks
+        switch filter {
+        case .all: break
+        case .favorites: list = list.filter { $0.isFavorite }
+        case .imported: list = list.filter { $0.isImported }
+        case .downloaded: list = list.filter { !$0.isImported }
+        }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if !q.isEmpty {
+            list = list.filter { $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q) }
+        }
+        return list
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Backdrop()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        HStack {
+                            ScreenTitle(text: "Biblioteca")
+                            Spacer()
+                            ImportButton(compact: true)
+                        }
+                        .padding(.top, 14)
+
+                        FieldBox {
+                            HStack {
+                                Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondaryText)
+                                TextField("", text: $query,
+                                          prompt: Text("Buscar en tu biblioteca").foregroundColor(Palette.secondaryText))
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                            }
+                        }
+
+                        ChipBar(items: [(LibraryFilter.all, "Todo"),
+                                        (LibraryFilter.favorites, "Favoritas"),
+                                        (LibraryFilter.imported, "Importadas"),
+                                        (LibraryFilter.downloaded, "Del bot")],
+                                selection: $filter)
+
+                        if library.tracks.isEmpty {
+                            Text("Aún no hay canciones. Descárgalas con tu bot en la pestaña Buscar o impórtalas desde tu iPhone.")
+                                .font(.inter(17)).foregroundStyle(Palette.secondaryText)
+                                .lineSpacing(4)
+                                .padding(.top, 8)
+                        } else if searching {
+                            if results.isEmpty {
+                                Text("No hay resultados.")
+                                    .font(.inter(17)).foregroundStyle(Palette.secondaryText)
+                            }
+                            ForEach(results) { t in
+                                TrackRow(track: t, list: results, compact: true)
+                            }
+                        } else {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 14) {
+                                NavigationLink(value: LibraryDest.songs) {
+                                    StatCard(title: "Recién añadidas", count: library.tracks.count,
+                                             art: library.tracks.first)
+                                }
+                                NavigationLink(value: LibraryDest.favorites) {
+                                    StatCard(title: "Favoritas", count: tracks(for: .favorites).count,
+                                             art: tracks(for: .favorites).first)
+                                }
+                                NavigationLink(value: LibraryDest.artists) {
+                                    StatCard(title: "Artistas", count: artistCount, art: nil)
+                                }
+                                NavigationLink(value: LibraryDest.albums) {
+                                    StatCard(title: "Álbumes", count: library.albums.count,
+                                             art: library.albums.first?.tracks.first)
+                                }
+                            }
+                            .buttonStyle(PressScaleStyle())
+                            NavigationLink(value: LibraryDest.playlists) {
+                                StatCard(title: "Playlists", count: playlists.playlists.count,
+                                         art: nil, wide: true)
+                            }
+                            .buttonStyle(PressScaleStyle())
+                        }
+
+                        BottomSpacer()
+                    }
+                    .padding(.horizontal, 24)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: LibraryDest.self) { dest in
+                switch dest {
+                case .artists:
+                    ArtistsView(names: Array(Set(library.tracks.map(artistName))).sorted())
+                case .artist(let name):
+                    TrackListScreen(title: name, tracks: tracks(for: dest))
+                case .songs:
+                    TrackListScreen(title: "Recién añadidas", tracks: tracks(for: dest))
+                case .favorites:
+                    TrackListScreen(title: "Favoritas", tracks: tracks(for: dest))
+                case .imported:
+                    TrackListScreen(title: "Importadas", tracks: tracks(for: dest))
+                case .recent:
+                    TrackListScreen(title: "Añadidas recientemente", tracks: tracks(for: dest))
+                case .albums:
+                    AlbumsScreen()
+                case .album(let key):
+                    AlbumDetailScreen(key: key)
+                case .playlists:
+                    PlaylistsScreen()
+                case .playlist(let id):
+                    PlaylistDetailScreen(id: id)
+                }
+            }
+        }
+    }
+}
+
+struct StatCard: View {
+    let title: String
+    let count: Int
+    let art: Track?
+    var wide = false
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if let art {
+                ArtworkView(track: art, size: 84, radius: 18)
+                    .rotationEffect(.degrees(-8))
+                    .offset(x: 22, y: 20)
+                    .opacity(0.9)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.inter(19, .bold)).tracking(-0.5)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.inter(52, .bold)).tracking(-2)
+                    .foregroundStyle(Color.white.opacity(0.55))
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .frame(height: wide ? 150 : 130)
+        .background(Palette.card)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+}
+
+struct TrackListScreen: View {
+    @EnvironmentObject var library: LibraryStore
+    let title: String
+    let tracks: [Track]
+    @State private var query = ""
+
+    /// Se vuelve a leer de la biblioteca para reflejar favoritos y borrados.
+    private var live: [Track] {
+        let ids = Set(tracks.map { $0.id })
+        return library.tracks.filter { ids.contains($0.id) }
+    }
+
+    private var shown: [Track] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return live }
+        return live.filter { $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        ZStack {
+            Backdrop()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    FieldBox {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(Palette.secondaryText)
+                            TextField("", text: $query,
+                                      prompt: Text("Buscar en \(title.lowercased())").foregroundColor(Palette.secondaryText))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.search)
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(Palette.secondaryText)
+                                }
+                                .buttonStyle(PressScaleStyle())
+                            }
+                        }
+                    }
+
+                    if live.isEmpty {
+                        Text("No hay canciones aquí todavía.")
+                            .font(.inter(17)).foregroundStyle(Palette.secondaryText)
+                    } else if shown.isEmpty {
+                        Text("No hay resultados.")
+                            .font(.inter(17)).foregroundStyle(Palette.secondaryText)
+                    }
+                    ForEach(shown) { t in
+                        TrackRow(track: t, list: shown, compact: true)
                     }
                     BottomSpacer()
                 }
@@ -1476,7 +2149,7 @@ struct SettingsView: View {
                                 SettingsRow(icon: "paperplane.fill", title: "Proveedores de música",
                                             subtitle: telegram.botUsername.isEmpty
                                                 ? "Ningún bot configurado"
-                                                : "@" + ProviderStore.clean(telegram.botUsername),
+                                                : providers.label(ProviderStore.clean(telegram.botUsername)),
                                             chevron: true)
                             }
                             .buttonStyle(PressScaleStyle())
@@ -1499,18 +2172,22 @@ struct SettingsView: View {
                             Text("Elige el color de fondo de la aplicación.")
                                 .font(.inter(15)).foregroundStyle(Palette.secondaryText)
                                 .padding(.bottom, 10)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 14)], spacing: 14) {
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
+                                      spacing: 12) {
                                 ForEach(AppTheme.allCases) { option in
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.3)) { themes.theme = option }
                                     } label: {
                                         Circle()
-                                            .fill(LinearGradient(colors: [option.color, .black],
-                                                                 startPoint: .top, endPoint: .bottom))
-                                            .frame(width: 48, height: 48)
+                                            .fill(option == .oled
+                                                  ? AnyShapeStyle(Color.black)
+                                                  : AnyShapeStyle(LinearGradient(colors: [option.color, .black],
+                                                                                 startPoint: .top, endPoint: .bottom)))
+                                            .frame(width: 36, height: 36)
                                             .overlay(
                                                 Circle().stroke(Color.white,
-                                                                lineWidth: themes.theme == option ? 3 : 0)
+                                                                lineWidth: themes.theme == option ? 2.5 : 0)
+                                                    .padding(-3)
                                             )
                                             .overlay(
                                                 Circle().stroke(Color.white.opacity(0.25), lineWidth: 1)
@@ -1578,7 +2255,7 @@ struct SettingsView: View {
                         SettingsCard {
                             Button { showTools = true } label: {
                                 SettingsRow(icon: "wrench.and.screwdriver.fill", title: "Herramientas",
-                                            subtitle: "Editar varias, duplicadas, portadas, copia de seguridad, volumen y vibración",
+                                            subtitle: "Duplicadas, portadas, copia de seguridad, volumen y vibración",
                                             chevron: true)
                             }
                             .buttonStyle(PressScaleStyle())
@@ -1633,7 +2310,7 @@ struct SettingsRow: View {
         HStack(spacing: 16) {
             Image(systemName: icon)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(themes.theme.iconColor)
+                .foregroundStyle(themes.theme.cardIconColor)
                 .frame(width: 44, height: 44)
                 .background(Color.white.opacity(0.08), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
@@ -1992,6 +2669,55 @@ enum HomeSort: String, CaseIterable, Identifiable {
         case .artist: return "music.mic"
         case .duration: return "timer"
         case .mostPlayed: return "flame"
+        }
+    }
+}
+
+
+// MARK: - Menú de los 3 puntos (no se redibuja con cada segundo de la canción)
+
+/// El menú se separa en su propia vista y solo se vuelve a dibujar si cambia el temporizador.
+/// Así no parpadean sus iconos mientras la canción avanza.
+struct TrackMenu: View, Equatable {
+    let player: PlayerService          // sin observar a propósito
+    let sleepOn: Bool
+    @Binding var showShare: Bool
+    @Binding var showEdit: Bool
+    @Binding var showAddPlaylist: Bool
+    @Binding var showEQ: Bool
+    @Binding var showLyricSearch: Bool
+    @Binding var showCoverSearch: Bool
+
+    static func == (a: TrackMenu, b: TrackMenu) -> Bool { a.sleepOn == b.sleepOn }
+
+    var body: some View {
+        Menu {
+            Button("Compartir", systemImage: "square.and.arrow.up") { showShare = true }
+            Button("Editar información", systemImage: "pencil") { showEdit = true }
+            Button("Añadir a playlist", systemImage: "text.badge.plus") { showAddPlaylist = true }
+            Menu {
+                ForEach([15, 30, 45, 60, 90], id: \.self) { m in
+                    Button("\(m) minutos") { player.setSleep(minutes: m) }
+                }
+                Button("Al terminar la canción") { player.sleepAfterTrack() }
+                if sleepOn {
+                    Button("Desactivar", role: .destructive) { player.cancelSleep() }
+                }
+            } label: {
+                Label("Temporizador", systemImage: "moon.zzz")
+            }
+            Button("Ecualizador", systemImage: "slider.vertical.3") { showEQ = true }
+            Menu {
+                Button("Buscar letra", systemImage: "text.quote") { showLyricSearch = true }
+                Button("Buscar carátula", systemImage: "photo") { showCoverSearch = true }
+            } label: {
+                Label("Buscar", systemImage: "magnifyingglass")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
         }
     }
 }

@@ -126,7 +126,6 @@ struct ToolsSheet: View {
     @AppStorage("autoLowPower") private var autoLowPower = true
     @State private var normalize = Loudness.isOn
     @State private var haptics = Haptics.isOn
-    @State private var showBatch = false
     @State private var showDupes = false
     @State private var showCovers = false
     @State private var showBackup = false
@@ -145,8 +144,6 @@ struct ToolsSheet: View {
                     .padding(.top, 20)
 
                     SettingsCard {
-                        toolRow("checklist", "Editar varias canciones",
-                                "Elige varias y cámbiales artista, álbum o año, o añádelas a una playlist.") { showBatch = true }
                         toolRow("square.on.square", "Canciones duplicadas",
                                 "Busca las repetidas y borra las que sobran.") { showDupes = true }
                         toolRow("photo.on.rectangle", "Buscar portadas que faltan",
@@ -206,7 +203,6 @@ struct ToolsSheet: View {
                 .padding(.horizontal, 24)
             }
         }
-        .sheet(isPresented: $showBatch) { BatchEditSheet() }
         .sheet(isPresented: $showDupes) { DuplicatesSheet() }
         .sheet(isPresented: $showCovers) { CoverFinderSheet() }
         .sheet(isPresented: $showBackup) { BackupSheet() }
@@ -221,55 +217,73 @@ struct ToolsSheet: View {
     }
 }
 
-// MARK: - Editar varias canciones
+// MARK: - Selección de varias canciones (mantén pulsada una canción)
 
-struct BatchEditSheet: View {
+final class SelectionModel: ObservableObject {
+    @Published var active = false
+    @Published var ids = Set<UUID>()
+
+    func start(_ id: UUID) { ids = [id]; active = true }
+
+    func toggle(_ id: UUID) {
+        if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
+        if ids.isEmpty { active = false }
+    }
+
+    func clear() { ids.removeAll(); active = false }
+}
+
+/// Barra de abajo que aparece al seleccionar canciones: editar, playlist o borrar.
+struct SelectionBar: View {
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var player: PlayerService
-    @Environment(\.dismiss) private var dismiss
-    @State private var selection = Set<UUID>()
+    @EnvironmentObject var selection: SelectionModel
     @State private var showFields = false
     @State private var showPlaylist = false
     @State private var confirmDelete = false
 
     var body: some View {
-        ZStack {
-            Backdrop()
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("Editar varias")
-                        .font(.inter(28, .bold)).tracking(-1).foregroundStyle(.white)
-                    Spacer()
-                    RoundIconButton(systemName: "xmark", size: 44) { dismiss() }
+        VStack(spacing: 0) {
+            if selection.active {
+                VStack(spacing: 10) {
+                    HStack {
+                        Text(selection.ids.count == 1 ? "1 seleccionada" : "\(selection.ids.count) seleccionadas")
+                            .font(.inter(16, .bold)).foregroundStyle(.white)
+                        Spacer()
+                        Button("Cancelar") { selection.clear() }
+                            .font(.inter(15, .semibold))
+                            .foregroundStyle(themes.theme.bright)
+                    }
+                    HStack(spacing: 10) {
+                        actionButton("Editar", "pencil", themes.theme.bright, .black) { showFields = true }
+                        actionButton("Playlist", "text.badge.plus", Palette.card, .white) { showPlaylist = true }
+                        actionButton("Borrar", "trash", Color.red.opacity(0.85), .white) { confirmDelete = true }
+                    }
                 }
-                .padding(.top, 20)
-                TrackPickerList(selection: $selection)
-                HStack(spacing: 10) {
-                    actionButton("Editar", "pencil", themes.theme.bright, .black) { showFields = true }
-                    actionButton("Playlist", "text.badge.plus", Palette.card, .white) { showPlaylist = true }
-                    actionButton("Borrar", "trash", Color.red.opacity(0.85), .white) { confirmDelete = true }
-                }
-                .opacity(selection.isEmpty ? 0.4 : 1)
-                .disabled(selection.isEmpty)
-                .padding(.bottom, 12)
+                .padding(14)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1))
+                .padding(.bottom, 10)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .padding(.horizontal, 24)
         }
+        .animation(.easeInOut(duration: 0.2), value: selection.active)
         .sheet(isPresented: $showFields) {
-            BatchFieldsSheet(ids: Array(selection)) { dismiss() }
+            BatchFieldsSheet(ids: Array(selection.ids)) { selection.clear() }
         }
-        .sheet(isPresented: $showPlaylist) {
-            AddToPlaylistSheet(trackIDs: Array(selection))
+        .sheet(isPresented: $showPlaylist, onDismiss: { selection.clear() }) {
+            AddToPlaylistSheet(trackIDs: Array(selection.ids))
         }
-        .confirmationDialog("¿Borrar \(selection.count) canciones de tu biblioteca?",
+        .confirmationDialog("¿Borrar \(selection.ids.count) canciones de tu biblioteca?",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Borrar", role: .destructive) {
-                for t in library.tracks where selection.contains(t.id) {
+                for t in library.tracks where selection.ids.contains(t.id) {
                     player.stopIfPlaying(t)
                     library.remove(t)
                 }
-                selection.removeAll()
+                selection.clear()
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
@@ -285,7 +299,7 @@ struct BatchEditSheet: View {
                 Text(title).font(.inter(16, .bold))
             }
             .foregroundStyle(fg)
-            .frame(maxWidth: .infinity).frame(height: 50)
+            .frame(maxWidth: .infinity).frame(height: 48)
             .background(bg, in: Capsule())
         }
         .buttonStyle(PressScaleStyle())
@@ -357,6 +371,25 @@ struct BatchFieldsSheet: View {
                                             year: y ?? t.year,
                                             customCover: false) {
                 player.refresh(updated)
+            }
+        }
+
+        // Si les pusiste el mismo álbum a varias canciones, todas comparten la misma carátula.
+        guard ids.count > 1, !b.isEmpty else { return }
+        let tracks = ids.compactMap { id in library.tracks.first(where: { $0.id == id }) }
+        Task { @MainActor in
+            var data: Data?
+            for t in tracks {
+                if let img = await ArtworkCache.shared.image(for: t, size: 900),
+                   let d = img.jpegData(compressionQuality: 0.92) { data = d; break }
+            }
+            guard let data else { return }
+            for t in tracks {
+                ArtworkCache.shared.setCustomCover(data, for: t)
+                if let u = library.update(t.id, title: t.title, artist: t.artist, album: t.album,
+                                          year: t.year, customCover: true) {
+                    player.refresh(u)
+                }
             }
         }
     }

@@ -227,9 +227,9 @@ struct AlbumDetailScreen: View {
                     }
                 }
 
-                VStack(spacing: 4) {
+                VStack(spacing: 0) {
                     ForEach(list) { t in
-                        TrackRow(track: t, list: a.tracks)
+                        TrackRow(track: t, list: a.tracks, compact: true)
                     }
                 }
 

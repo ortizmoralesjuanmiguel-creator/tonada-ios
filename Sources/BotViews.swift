@@ -39,7 +39,7 @@ struct InfoMessage: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 44)).foregroundStyle(themes.theme.iconColor)
+            Image(systemName: icon).font(.system(size: 44)).foregroundStyle(themes.theme.cardIconColor)
             Text(text)
                 .font(.inter(17))
                 .multilineTextAlignment(.center)
@@ -297,7 +297,10 @@ struct AudioCard: View {
 struct ProvidersView: View {
     @EnvironmentObject var telegram: TelegramService
     @EnvironmentObject var providers: ProviderStore
+    @Environment(\.dismiss) private var dismiss
     @State private var field = ""
+    @State private var renaming: String?
+    @State private var renameText = ""
 
     private var active: String { ProviderStore.clean(telegram.botUsername) }
 
@@ -359,12 +362,30 @@ struct ProvidersView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .alert("Cambiar nombre", isPresented: Binding(get: { renaming != nil },
+                                                      set: { if !$0 { renaming = nil } })) {
+            TextField("Nombre", text: $renameText)
+            Button("Guardar") {
+                if let n = renaming { providers.rename(n, to: renameText) }
+                renaming = nil
+            }
+            Button("Quitar mi nombre") {
+                if let n = renaming { providers.rename(n, to: "") }
+                renaming = nil
+            }
+            Button("Cancelar", role: .cancel) { renaming = nil }
+        } message: {
+            Text("Solo cambia cómo se ve en la app. Déjalo vacío para volver al @usuario.")
+        }
     }
 
     private func providerRow(_ name: String) -> some View {
         let isActive = name == active
         return HStack(spacing: 16) {
-            Button { telegram.setBot(name) } label: {
+            Button {
+                telegram.setBot(name)
+                dismiss()   // al elegir un bot o canal, vuelve atrás solo
+            } label: {
                 HStack(spacing: 16) {
                     ZStack {
                         Circle().fill(isActive ? Color.white : Palette.chip)
@@ -375,10 +396,11 @@ struct ProvidersView: View {
                     .frame(width: 62, height: 62)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("@" + name)
+                        Text(providers.label(name))
                             .font(.inter(20, .semibold)).tracking(-0.5)
                             .foregroundStyle(.white).lineLimit(1)
-                        Text((telegram.channelNames.contains(name) ? "Canal · " : "")
+                        Text((providers.aliases[name] != nil ? "@" + name + " · " : "")
+                             + (telegram.channelNames.contains(name) ? "Canal · " : "")
                              + (isActive ? "Activo" : "Toca para usar"))
                             .font(.inter(15, .medium))
                             .foregroundStyle(Palette.secondaryText)
@@ -386,6 +408,17 @@ struct ProvidersView: View {
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
+
+            Button {
+                renameText = providers.aliases[name] ?? ""
+                renaming = name
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Palette.secondaryText)
+                    .frame(width: 36, height: 40)
             }
             .buttonStyle(PressScaleStyle())
 

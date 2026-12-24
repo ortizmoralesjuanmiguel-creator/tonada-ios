@@ -80,6 +80,7 @@ final class ChannelModel: ObservableObject {
 struct ChannelView: View {
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var telegram: TelegramService
+    @EnvironmentObject var providers: ProviderStore
     @StateObject private var model = ChannelModel()
 
     private var name: String { ProviderStore.clean(telegram.botUsername) }
@@ -95,7 +96,7 @@ struct ChannelView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "megaphone.fill")
-                        Text("@" + name).lineLimit(1)
+                        Text(providers.label(name)).lineLimit(1)
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold))
                     }
                     .font(.inter(16, .semibold)).tracking(-0.3)

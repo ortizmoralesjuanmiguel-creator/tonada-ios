@@ -44,8 +44,11 @@ extension Font {
 // MARK: - Temas
 
 enum AppTheme: String, CaseIterable, Identifiable {
-    case purple, indigo, blue, cyan, teal, green, lime, yellow, orange, red, pink, brown, black, white,
-         wine, coral, gold, mint, sky, navy, violet, magenta, olive, slate
+    // Ordenados por color (7 por fila en Ajustes): rosas y rojos, cálidos, verdes y azules, morados, y neutros al final.
+    case pink, wine, red, coral, orange, brown, gold,
+         yellow, olive, lime, green, mint, teal, cyan,
+         sky, blue, navy, indigo, violet, purple, magenta,
+         slate, black, oled, white
 
     var id: String { rawValue }
 
@@ -64,6 +67,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .pink: return "Rosa"
         case .brown: return "Marrón"
         case .black: return "Negro"
+        case .oled: return "Negro puro (OLED)"
         case .white: return "Blanco"
         case .wine: return "Vino"
         case .coral: return "Coral"
@@ -93,6 +97,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .pink: return (0.85, 0.25, 0.55)
         case .brown: return (0.45, 0.28, 0.16)
         case .black: return (0.20, 0.20, 0.22)
+        case .oled: return (0, 0, 0)
         case .white: return (0.66, 0.66, 0.70)
         case .wine: return (0.45, 0.07, 0.20)
         case .coral: return (0.92, 0.38, 0.32)
@@ -116,22 +121,30 @@ enum AppTheme: String, CaseIterable, Identifiable {
     /// Versión clara del color del tema, para botones y textos de acento (se leen bien sobre fondo oscuro).
     var bright: Color {
         switch self {
-        case .black, .white: return .white
+        case .black, .oled, .white: return .white
         default:
             let c = rgb
             return Color(red: c.0 * 0.45 + 0.55, green: c.1 * 0.45 + 0.55, blue: c.2 * 0.45 + 0.55)
         }
     }
 
-    /// Color del símbolo de música de Inicio: el mismo tono pero más oscuro;
-    /// en negro se ve blanco y en blanco se ve negro.
+    /// Color de los iconos de Inicio y Ajustes: un tono muy claro del color del tema (fijo, no se elige).
+    /// En blanco se ve negro para que se lea sobre el fondo claro.
     var iconColor: Color {
         switch self {
-        case .black: return .white
+        case .black, .oled: return .white
         case .white: return .black
         default:
             let c = rgb
-            return Color(red: c.0 * 0.5, green: c.1 * 0.5, blue: c.2 * 0.5)
+            return Color(red: c.0 * 0.30 + 0.70, green: c.1 * 0.30 + 0.70, blue: c.2 * 0.30 + 0.70)
+        }
+    }
+
+    /// Igual que `iconColor`, pero para iconos sobre tarjetas oscuras (en blanco queda blanco).
+    var cardIconColor: Color {
+        switch self {
+        case .black, .oled, .white: return .white
+        default: return iconColor
         }
     }
 }
@@ -184,6 +197,7 @@ struct Backdrop: View {
     var body: some View {
         ZStack {
             Color.black
+            if themes.theme != .oled {
             LinearGradient(
                 stops: [
                     .init(color: themes.theme.color, location: 0),
@@ -193,6 +207,7 @@ struct Backdrop: View {
                 ],
                 startPoint: .top, endPoint: .bottom
             )
+            }
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.35), value: themes.theme)

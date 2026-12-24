@@ -6,7 +6,29 @@ import UIKit
 
 /// Se crea fuera del actor principal: iOS pide la imagen desde otro hilo.
 private func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
-    MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    let square = squareFit(image)
+    return MPMediaItemArtwork(boundsSize: square.size) { _ in square }
+}
+
+/// La pantalla de bloqueo muestra la carátula cuadrada. Si la imagen no lo es (por ejemplo una miniatura
+/// ancha), se centra completa sobre un fondo oscuro para que no se recorte, como en Apple Music.
+private func squareFit(_ image: UIImage) -> UIImage {
+    let w = image.size.width, h = image.size.height
+    guard w > 0, h > 0, abs(w - h) / max(w, h) > 0.02 else { return image }
+    let side = max(w, h)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = image.scale
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+    return renderer.image { ctx in
+        UIColor.black.setFill()
+        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        // Fondo: la misma imagen ampliada y oscurecida.
+        let fillScale = side / min(w, h)
+        let bw = w * fillScale, bh = h * fillScale
+        image.draw(in: CGRect(x: (side - bw) / 2, y: (side - bh) / 2, width: bw, height: bh), blendMode: .normal, alpha: 0.35)
+        image.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+    }
 }
 
 enum RepeatMode: Int {
