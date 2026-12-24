@@ -387,7 +387,7 @@ struct IndexBar: View {
                     Text(l)
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(color)
-                        .frame(width: 22, height: step)
+                        .frame(width: 16, height: step)
                 }
             }
             .padding(.vertical, 4)
@@ -405,7 +405,7 @@ struct IndexBar: View {
                     }
                     .onEnded { _ in last = "" }
             )
-            .padding(.trailing, 1)
+            .padding(.trailing, 2)
         }
     }
 }
@@ -456,6 +456,8 @@ struct TrackRow: View {
     @State private var dragX: CGFloat = 0
     @State private var crossed = false
     @State private var swiping = false
+    @State private var longFired = false
+    @GestureState private var pressing = false
 
     /// Cuánto hay que deslizar (ya con la zona muerta) para que se active.
     private let armAt: CGFloat = 64
@@ -523,7 +525,16 @@ struct TrackRow: View {
         let isCurrent = player.current?.id == track.id
 
         HStack(spacing: 8) {
-            Group {
+            Button {
+                // Si acabas de deslizar la fila o de mantenerla pulsada, soltar el dedo no debe hacer nada más.
+                guard !swiping, !longFired else { return }
+                if selection.active {
+                    Haptics.tap(.light)
+                    selection.toggle(track.id)
+                } else {
+                    player.play(track, in: list)
+                }
+            } label: {
                 HStack(spacing: compact ? 14 : 16) {
                     ArtworkView(track: track, size: compact ? 46 : 64, radius: compact ? 7 : 14)
                     VStack(alignment: .leading, spacing: compact ? 1 : 6) {
@@ -546,24 +557,26 @@ struct TrackRow: View {
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    // Si acabas de deslizar la fila, soltar el dedo no debe reproducir la canción.
-                    guard !swiping else { return }
-                    if selection.active {
-                        Haptics.tap(.light)
-                        selection.toggle(track.id)
-                    } else {
-                        player.play(track, in: list)
+            }
+            .buttonStyle(PressScaleStyle())
+            // Mantener pulsada una canción empieza la selección (en paralelo, para no estorbar al scroll).
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
+                    .updating($pressing) { value, state, _ in state = value }
+                    .onEnded { _ in
+                        longFired = true
+                        if selection.active {
+                            selection.toggle(track.id)
+                        } else {
+                            Haptics.tap(.medium)
+                            selection.start(track.id)
+                        }
                     }
-                }
-                .onLongPressGesture(minimumDuration: 0.4) {
-                    // Mantener pulsada una canción empieza la selección.
-                    if selection.active {
-                        selection.toggle(track.id)
-                    } else {
-                        Haptics.tap(.medium)
-                        selection.start(track.id)
-                    }
+            )
+            .onChange(of: pressing) { now in
+                // Al levantar el dedo se libera el bloqueo (un instante después, para ignorar el "toque" de soltar).
+                if !now && longFired {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { longFired = false }
                 }
             }
 
