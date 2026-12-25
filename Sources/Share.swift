@@ -1,4 +1,5 @@
 import SwiftUI
+import Photos
 import AVFoundation
 import UIKit
 
@@ -255,7 +256,7 @@ enum ShareRenderer {
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: w,
             AVVideoHeightKey: h,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_500_000,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000,
                                               AVVideoExpectedSourceFrameRateKey: fps]
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
@@ -326,7 +327,7 @@ enum ShareRenderer {
         return writer.status == .completed ? url : nil
     }
 
-    /// Recorta el trozo de la canción (con un pequeño fade al final). Es corto y rápido.
+    /// Recorta el trozo de la canción (sin fundido al final). Es corto y rápido.
     private static func trimAudio(_ audio: URL, startAt: Double, duration: Double) async -> URL? {
         let asset = AVURLAsset(url: audio)
         let out = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JYVEN-clip.m4a")
@@ -338,17 +339,6 @@ enum ShareRenderer {
         session.outputFileType = .m4a
         session.timeRange = CMTimeRange(start: CMTime(seconds: startAt, preferredTimescale: 600),
                                         duration: CMTime(seconds: duration, preferredTimescale: 600))
-        if let src = try? await asset.loadTracks(withMediaType: .audio).first {
-            let fade = AVMutableAudioMixInputParameters(track: src)
-            let fadeLen = min(0.6, duration)
-            fade.setVolumeRamp(
-                fromStartVolume: 1, toEndVolume: 0,
-                timeRange: CMTimeRange(start: CMTime(seconds: startAt + duration - fadeLen, preferredTimescale: 600),
-                                       duration: CMTime(seconds: fadeLen, preferredTimescale: 600)))
-            let mix = AVMutableAudioMix()
-            mix.inputParameters = [fade]
-            session.audioMix = mix
-        }
         await session.export()
         return session.status == .completed ? out : nil
     }
@@ -540,8 +530,42 @@ final class ShareModel: ObservableObject {
             working = false
             job = nil
             if flag.value { return }
-            if let url { output = ShareFile(url: url) } else { failed = true }
+            if let url {
+                let named = Self.rename(url, title: card.title, artist: card.artist)
+                output = ShareFile(url: named)
+                await Self.saveToPhotos(named)
+            } else { failed = true }
         }
+    }
+
+    /// Nombre del archivo = nombre de la canción (solo letras, números y signos simples).
+    private static func rename(_ url: URL, title: String, artist: String) -> URL {
+        let raw = artist.isEmpty ? title : "\(title) - \(artist)"
+        let allowed = CharacterSet.letters.union(.decimalDigits).union(CharacterSet(charactersIn: " ._-"))
+        var name = String(String.UnicodeScalarView(raw.unicodeScalars.filter { allowed.contains($0) }))
+            .trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { name = "JYVEN" }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("share", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent(name).appendingPathExtension(url.pathExtension)
+        try? FileManager.default.removeItem(at: dest)
+        do { try FileManager.default.copyItem(at: url, to: dest); return dest } catch { return url }
+    }
+
+    /// Guarda el video (o la imagen) directamente en la galería con el nombre de la canción.
+    private static func saveToPhotos(_ url: URL) async {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return }
+        let isVideo = url.pathExtension.lowercased() == "mp4"
+        let ok: Bool = await withCheckedContinuation { cont in
+            PHPhotoLibrary.shared().performChanges({
+                let req = PHAssetCreationRequest.forAsset()
+                let opts = PHAssetResourceCreationOptions()
+                opts.originalFilename = url.lastPathComponent
+                req.addResource(with: isVideo ? .video : .photo, fileURL: url, options: opts)
+            }, completionHandler: { success, _ in cont.resume(returning: success) })
+        }
+        if ok { ToastCenter.show(isVideo ? "Video guardado en Fotos" : "Imagen guardada en Fotos") }
     }
 
     func cancel() {

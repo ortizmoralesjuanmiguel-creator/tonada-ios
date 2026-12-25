@@ -28,6 +28,7 @@ targets:
           - Inter24pt-Bold.ttf
           - Inter24pt-ExtraBold.ttf
         NSAppleMusicUsageDescription: JYVEN Music necesita leer tus playlists de Apple Music para importarlas.
+        NSPhotoLibraryAddUsageDescription: JYVEN Music guarda en tu galería los videos e imágenes de letras que creas.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -37,7 +38,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.tonada
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.1.3"
+        MARKETING_VERSION: "1.1.4"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

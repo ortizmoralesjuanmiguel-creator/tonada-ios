@@ -568,7 +568,30 @@ struct TrackRow: View {
         let isCurrent = player.current?.id == track.id
 
         HStack(spacing: 8) {
-            Button {
+            HStack(spacing: compact ? 14 : 16) {
+                ArtworkView(track: track, size: compact ? 46 : 64, radius: compact ? 7 : 14)
+                VStack(alignment: .leading, spacing: compact ? 1 : 6) {
+                    Text(track.title)
+                        .font(compact ? .inter(17, .regular) : .inter(19, .semibold)).tracking(compact ? -0.3 : -0.5)
+                        .foregroundStyle(isCurrent ? themes.theme.accent : AnyShapeStyle(Color.white))
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        if track.isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(themes.starFill)
+                        }
+                        Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
+                            .font(compact ? .inter(14, .regular) : .inter(16, .medium)).tracking(-0.3)
+                            .foregroundStyle(Palette.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        
+            .onTapGesture {
                 // Si acabas de deslizar la fila o de mantenerla pulsada, soltar el dedo no debe hacer nada más.
                 guard !swiping, !longFired else { return }
                 if selection.active {
@@ -577,31 +600,7 @@ struct TrackRow: View {
                 } else {
                     player.play(track, in: list)
                 }
-            } label: {
-                HStack(spacing: compact ? 14 : 16) {
-                    ArtworkView(track: track, size: compact ? 46 : 64, radius: compact ? 7 : 14)
-                    VStack(alignment: .leading, spacing: compact ? 1 : 6) {
-                        Text(track.title)
-                            .font(compact ? .inter(17, .regular) : .inter(19, .semibold)).tracking(compact ? -0.3 : -0.5)
-                            .foregroundStyle(isCurrent ? themes.theme.accent : AnyShapeStyle(Color.white))
-                            .lineLimit(1)
-                        HStack(spacing: 6) {
-                            if track.isFavorite {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(themes.starFill)
-                            }
-                            Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
-                                .font(compact ? .inter(14, .regular) : .inter(16, .medium)).tracking(-0.3)
-                                .foregroundStyle(Palette.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
 
             if selection.active {
                 Image(systemName: selection.ids.contains(track.id) ? "checkmark.circle.fill" : "circle")
@@ -1885,7 +1884,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN Music 1.1.3")
+                                        subtitle: "JYVEN Music 1.1.4")
                         }
 
                         BottomSpacer()
