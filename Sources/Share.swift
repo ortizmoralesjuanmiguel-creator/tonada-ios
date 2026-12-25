@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import CoreImage
 import AVFoundation
 import UIKit
 
@@ -54,8 +55,33 @@ enum ShareRenderer {
 
     private static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
+    /// Fondo con desenfoque gaussiano real (sin cuadros): la carátula a pantalla completa, muy borrosa y oscurecida.
+    private static func blurredBackground(cover: UIImage) -> CGImage? {
+        guard let cg = cover.cgImage else { return nil }
+        let W: CGFloat = 540, H: CGFloat = 960
+        let cw = CGFloat(cg.width), ch = CGFloat(cg.height)
+        guard cw > 0, ch > 0 else { return nil }
+        let scale = max(W / cw, H / ch)
+        let dw = cw * scale, dh = ch * scale
+        let moved = CIImage(cgImage: cg)
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            .transformed(by: CGAffineTransform(translationX: (W - dw) / 2, y: (H - dh) / 2))
+        let blurred = moved.clampedToExtent()
+            .applyingGaussianBlur(sigma: 34)
+            .cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
+        let context = CIContext(options: [.useSoftwareRenderer: false])
+        guard let blurCG = context.createCGImage(blurred, from: CGRect(x: 0, y: 0, width: W, height: H)),
+              let ctx = CGContext(data: nil, width: Int(W), height: Int(H), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo) else { return nil }
+        ctx.draw(blurCG, in: CGRect(x: 0, y: 0, width: W, height: H))
+        ctx.setFillColor(UIColor.black.withAlphaComponent(0.45).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        return ctx.makeImage()
+    }
+
     /// Fondo difuminado con los colores de la carátula.
     static func background(cover: UIImage) -> CGImage? {
+        if let smooth = blurredBackground(cover: cover) { return smooth }
         let w = 36, h = 64
         guard let cg = cover.cgImage,
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,

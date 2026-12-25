@@ -559,6 +559,7 @@ struct TrackRow: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(height: 0.5)
                     .padding(.leading, 60)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -1773,9 +1774,32 @@ struct SettingsView: View {
                         .sheet(isPresented: $showEQ) { EqualizerView() }
 
                         SettingsCard {
-                            Text("Tema")
-                                .font(.inter(20, .bold)).tracking(-0.5)
-                                .foregroundStyle(.white)
+                            HStack {
+                                Text("Tema")
+                                    .font(.inter(20, .bold)).tracking(-0.5)
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Menu {
+                                    ForEach(BackdropStyle.allCases) { style in
+                                        Button {
+                                            Haptics.tap(.light)
+                                            withAnimation(.easeInOut(duration: 0.3)) { themes.backdropStyle = style }
+                                        } label: {
+                                            Label(style.title, systemImage: style.icon)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: themes.backdropStyle.icon)
+                                        Text(themes.backdropStyle.title)
+                                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+                                    }
+                                    .font(.inter(14, .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .background(Color.white.opacity(0.14), in: Capsule())
+                                }
+                            }
                             Text("Elige el color de fondo de la aplicación.")
                                 .font(.inter(15)).foregroundStyle(Palette.secondaryText)
                                 .padding(.bottom, 10)
