@@ -7,10 +7,10 @@ struct AlbumsScreen: View {
     @State private var query = ""
 
     private var shown: [Album] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces).folded
         let all = library.albums
         guard !q.isEmpty else { return all }
-        return all.filter { $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q) }
+        return all.filter { $0.title.folded.contains(q) || $0.artist.folded.contains(q) }
     }
 
     var body: some View {
@@ -99,8 +99,8 @@ struct AlbumDetailScreen: View {
         var seen = Set<String>()
         var out: [String] = []
         for t in a.tracks {
-            for n in t.artistParts where !seen.contains(n.lowercased()) {
-                seen.insert(n.lowercased())
+            for n in t.artistParts where !seen.contains(n.folded) {
+                seen.insert(n.folded)
                 out.append(n)
             }
         }
@@ -169,9 +169,9 @@ struct AlbumDetailScreen: View {
 
     private func content(_ a: Album) -> some View {
         let side = UIScreen.main.bounds.width - 48
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces).folded
         let list = q.isEmpty ? a.tracks : a.tracks.filter {
-            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
+            $0.title.folded.contains(q) || $0.artist.folded.contains(q)
         }
         return ScrollView {
             VStack(spacing: 18) {

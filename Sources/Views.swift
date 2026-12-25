@@ -30,7 +30,7 @@ struct MainTabs: View {
             VStack(spacing: 0) {
                 SelectionBar()
                 if player.current != nil {
-                    MiniPlayer(onTap: { showNowPlaying = true })
+                    MiniPlayer(onTap: { withAnimation(.easeOut(duration: 0.32)) { showNowPlaying = true } })
                         .padding(.bottom, 10)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -64,8 +64,18 @@ struct MainTabs: View {
         .onChange(of: library.tracks.count) { _ in
             Task { await library.autoAlbums() }
         }
-        .fullScreenCover(isPresented: $showNowPlaying) {
-            NowPlayingView()
+        .overlay {
+            // El reproductor vive encima de la app (no en un fullScreenCover) para que, al arrastrarlo,
+            // se vea la pestaña real que hay detrás y no un fondo negro.
+            if showNowPlaying {
+                NowPlayingView(onClose: {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) { showNowPlaying = false }
+                })
+                .ignoresSafeArea()
+                .transition(.move(edge: .bottom))
+            }
         }
     }
 }
@@ -186,7 +196,7 @@ struct HomeView: View {
     @AppStorage("homeSort") private var sortRaw = HomeSort.recent.rawValue
     @State private var query = ""
 
-    private var q: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+    private var q: String { query.trimmingCharacters(in: .whitespaces).folded }
 
     private var sort: HomeSort { HomeSort(rawValue: sortRaw) ?? .recent }
 
@@ -237,8 +247,8 @@ struct HomeView: View {
     private var shown: [Track] {
         guard !q.isEmpty else { return sorted(library.tracks) }
         return sorted(library.tracks.filter {
-            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
-                || ($0.album ?? "").lowercased().contains(q)
+            $0.title.folded.contains(q) || $0.artist.folded.contains(q)
+                || ($0.album ?? "").folded.contains(q)
         })
     }
 
@@ -591,7 +601,7 @@ struct TrackRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressScaleStyle())
+            .buttonStyle(.plain)
 
             if selection.active {
                 Image(systemName: selection.ids.contains(track.id) ? "checkmark.circle.fill" : "circle")
@@ -703,7 +713,7 @@ struct RowLongPress: UIViewRepresentable {
             while let s = p, !(s is UIScrollView) { p = s.superview }
             guard let scroll = p else { return }
             let r = UILongPressGestureRecognizer(target: self, action: #selector(handle(_:)))
-            r.minimumPressDuration = 3.0
+            r.minimumPressDuration = 1.0
             r.allowableMovement = 10
             r.cancelsTouchesInView = false
             r.delegate = self
@@ -765,7 +775,8 @@ struct LibraryView: View {
         case .imported: return library.tracks.filter { $0.isImported }
         case .artists, .playlists, .playlist, .albums, .album: return library.tracks
         case .artist(let name):
-            return library.tracks.filter { artistName($0) == name || $0.artistParts.contains(name) }
+            let key = name.folded
+            return library.tracks.filter { artistName($0).folded == key || $0.artistParts.contains { $0.folded == key } }
         }
     }
 
@@ -773,7 +784,15 @@ struct LibraryView: View {
         t.artist.isEmpty ? "Artista desconocido" : t.artist
     }
 
-    private var artistCount: Int { Set(library.tracks.map(artistName)).count }
+    /// Artistas sin repetir aunque difieran en tildes o mayúsculas (se muestra la escritura más usada).
+    private var artistNames: [String] {
+        var groups: [String: [String: Int]] = [:]
+        for t in library.tracks { groups[artistName(t).folded, default: [:]][artistName(t), default: 0] += 1 }
+        return groups.values.compactMap { $0.max { $0.value < $1.value }?.key }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    private var artistCount: Int { artistNames.count }
 
     private var searching: Bool {
         !query.trimmingCharacters(in: .whitespaces).isEmpty || filter != .all
@@ -787,9 +806,9 @@ struct LibraryView: View {
         case .imported: list = list.filter { $0.isImported }
         case .downloaded: list = list.filter { !$0.isImported }
         }
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces).folded
         if !q.isEmpty {
-            list = list.filter { $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q) }
+            list = list.filter { $0.title.folded.contains(q) || $0.artist.folded.contains(q) }
         }
         return list
     }
@@ -871,7 +890,7 @@ struct LibraryView: View {
             .navigationDestination(for: LibraryDest.self) { dest in
                 switch dest {
                 case .artists:
-                    ArtistsView(names: Array(Set(library.tracks.map(artistName))).sorted())
+                    ArtistsView(names: artistNames)
                 case .artist(let name):
                     TrackListScreen(title: name, tracks: tracks(for: dest))
                 case .songs:
@@ -941,9 +960,9 @@ struct TrackListScreen: View {
     }
 
     private var shown: [Track] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces).folded
         guard !q.isEmpty else { return live }
-        return live.filter { $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q) }
+        return live.filter { $0.title.folded.contains(q) || $0.artist.folded.contains(q) }
     }
 
     var body: some View {
@@ -1176,6 +1195,7 @@ struct HiddenVolumeHost: UIViewRepresentable {
 }
 
 struct NowPlayingView: View {
+    var onClose: () -> Void = {}
     @EnvironmentObject var player: PlayerService
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var lyrics: LyricsStore
@@ -1230,7 +1250,7 @@ struct NowPlayingView: View {
             Task { await updateTint() }
         }
         .gesture(
-            DragGesture(minimumDistance: 14)
+            DragGesture(minimumDistance: 14, coordinateSpace: .global)
                 .onChanged { value in
                     // Con letra o cola abiertas, solo se arrastra desde la parte de arriba.
                     guard mode == .artwork || value.startLocation.y < 180 else { return }
@@ -1239,7 +1259,8 @@ struct NowPlayingView: View {
                 .onEnded { value in
                     guard dragY > 0 else { return }
                     if dragY > 130 || value.predictedEndTranslation.height > 450 {
-                        dismiss()
+                        withAnimation(.easeOut(duration: 0.22)) { dragY = UIScreen.main.bounds.height }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { onClose() }
                     } else {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
                     }

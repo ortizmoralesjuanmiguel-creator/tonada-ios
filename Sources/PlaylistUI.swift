@@ -11,11 +11,11 @@ struct TrackPickerList: View {
     @State private var query = ""
 
     private var shown: [Track] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces).folded
         return library.tracks.filter { t in
             if exclude.contains(t.id) { return false }
             if q.isEmpty { return true }
-            return t.title.lowercased().contains(q) || t.artist.lowercased().contains(q)
+            return t.title.folded.contains(q) || t.artist.folded.contains(q)
         }
     }
 

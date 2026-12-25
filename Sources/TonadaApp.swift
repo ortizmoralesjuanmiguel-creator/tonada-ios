@@ -35,6 +35,7 @@ struct TonadaApp: App {
                 .environmentObject(selection)
                 .environmentObject(providers)
                 .tint(themes.theme.bright)
+                .overlay(alignment: .top) { ToastHost() }
                 .onChange(of: scenePhase) { phase in
                     player.setBackground(phase != .active)
                     if phase != .active { stats.save() }

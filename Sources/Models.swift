@@ -45,7 +45,7 @@ extension Track {
     var primaryArtist: String { artistParts.first ?? (artist.isEmpty ? "Artista desconocido" : artist) }
     var albumKey: String? {
         guard let a = album, !a.isEmpty else { return nil }
-        return a.lowercased() + "|" + primaryArtist.lowercased()
+        return a.folded + "|" + primaryArtist.folded
     }
     /// Calidad aproximada calculada con el tamaño del archivo.
     var kbps: Int? {
@@ -137,7 +137,7 @@ final class LibraryStore: ObservableObject {
                          artist: top ?? sorted[0].primaryArtist,
                          year: sorted.compactMap { $0.year }.min(), tracks: sorted)
         }
-        .sorted { $0.title.lowercased() < $1.title.lowercased() }
+        .sorted { $0.title.folded < $1.title.folded }
     }
 
     private var fillingAlbums = false
@@ -156,30 +156,46 @@ final class LibraryStore: ObservableObject {
         unifyByCover(covers.sig)
     }
 
-    /// Si una canción no tiene álbum y otra del mismo artista tiene la misma carátula,
-    /// hereda el álbum (y el año) de esa. Nunca mezcla álbumes con nombre distinto.
+    /// Canciones del mismo artista principal con la misma carátula pasan a tener el mismo álbum
+    /// (el nombre más repetido entre ellas; si ninguna tiene nombre, no se inventa uno).
     func unifyByCover(_ sig: [UUID: UInt64]) {
         func clean(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         var byArtist: [String: [Int]] = [:]
         for (i, t) in tracks.enumerated() where sig[t.id] != nil {
-            byArtist[t.artist.trimmingCharacters(in: .whitespaces).lowercased(), default: []].append(i)
+            byArtist[t.primaryArtist.trimmingCharacters(in: .whitespaces).folded, default: []].append(i)
         }
         var changed = false
         for (_, idx) in byArtist {
-            let named = idx.filter { !clean(tracks[$0].album).isEmpty }
-            guard !named.isEmpty else { continue }
-            for i in idx where clean(tracks[i].album).isEmpty {
-                guard let a = sig[tracks[i].id] else { continue }
-                var best: Int? = nil
-                var bestDist = 5
-                for j in named {
-                    guard let b = sig[tracks[j].id] else { continue }
-                    let d = (a ^ b).nonzeroBitCount
-                    if d < bestDist { bestDist = d; best = j }
+            let n = idx.count
+            guard n > 1 else { continue }
+            var parent = Array(0..<n)
+            func find(_ x: Int) -> Int {
+                var x = x
+                while parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }
+                return x
+            }
+            for p in 0..<n {
+                guard let a = sig[tracks[idx[p]].id] else { continue }
+                for q in (p + 1)..<n {
+                    guard let b = sig[tracks[idx[q]].id] else { continue }
+                    if (a ^ b).nonzeroBitCount <= 4 { parent[find(p)] = find(q) }
                 }
-                if let j = best {
-                    tracks[i].album = tracks[j].album
-                    if tracks[i].year == nil { tracks[i].year = tracks[j].year }
+            }
+            var clusters: [Int: [Int]] = [:]
+            for p in 0..<n { clusters[find(p), default: []].append(idx[p]) }
+            for (_, members) in clusters where members.count > 1 {
+                var count: [String: Int] = [:]
+                for i in members {
+                    let name = clean(tracks[i].album)
+                    if !name.isEmpty { count[name, default: 0] += 1 }
+                }
+                guard let best = count.max(by: { a, b in
+                    a.value != b.value ? a.value < b.value : a.key.count > b.key.count
+                })?.key else { continue }
+                let year = members.compactMap { tracks[$0].year }.min()
+                for i in members where clean(tracks[i].album) != best {
+                    tracks[i].album = best
+                    if tracks[i].year == nil { tracks[i].year = year }
                     tracks[i].albumChecked = true
                     changed = true
                 }
@@ -265,9 +281,9 @@ final class LibraryStore: ObservableObject {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return .failed }
-        let want = title.lowercased()
+        let want = title.folded
         let hit = reply.results.first {
-            guard let n = $0.trackName?.lowercased() else { return false }
+            guard let n = $0.trackName?.folded else { return false }
             return n == want || n.contains(want) || want.contains(n)
         }
         guard let item = hit, let name = item.collectionName, !name.isEmpty else { return .none }
@@ -308,8 +324,8 @@ final class LibraryStore: ObservableObject {
     /// Busca una canción ya existente (mismo título, artista y duración parecida).
     func existing(title: String, artist: String, duration: Double) -> Track? {
         tracks.first {
-            $0.title.lowercased() == title.lowercased()
-                && $0.artist.lowercased() == artist.lowercased()
+            $0.title.folded == title.folded
+                && $0.artist.folded == artist.folded
                 && abs($0.duration - duration) < 2.5
         }
     }

@@ -40,7 +40,7 @@ final class SearchModel: ObservableObject {
     @Published var history: [String] = UserDefaults.standard.stringArray(forKey: "searchHistory") ?? []
 
     func remember(_ text: String) {
-        var list = history.filter { $0.lowercased() != text.lowercased() }
+        var list = history.filter { $0.folded != text.folded }
         list.insert(text, at: 0)
         history = Array(list.prefix(25))
         UserDefaults.standard.set(history, forKey: "searchHistory")
@@ -187,6 +187,7 @@ final class SearchModel: ObservableObject {
             } else {
                 let url = try await telegram.download(audio)
                 track = try library.importFile(at: url, audio: audio)
+                ToastCenter.show("Se añadió «\(track.title)» a la biblioteca")
                 telegram.discardCache(audio)
                 if let cover = await telegram.downloadCover(audio) {
                     ArtworkCache.shared.saveCover(from: cover, for: track)

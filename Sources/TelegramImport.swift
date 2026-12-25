@@ -101,11 +101,11 @@ struct TelegramSongsSheet: View {
     @State private var query = ""
 
     private var shown: [TgSong] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces).folded
         guard !q.isEmpty else { return model.songs }
         return model.songs.filter {
-            $0.audio.title.lowercased().contains(q) || $0.audio.artist.lowercased().contains(q)
-                || $0.audio.fileName.lowercased().contains(q)
+            $0.audio.title.folded.contains(q) || $0.audio.artist.folded.contains(q)
+                || $0.audio.fileName.folded.contains(q)
         }
     }
 

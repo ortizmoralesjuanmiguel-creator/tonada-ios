@@ -279,6 +279,7 @@ struct AudioCard: View {
                 } else {
                     let url = try await telegram.download(audio)
                     track = try library.importFile(at: url, audio: audio)
+                    ToastCenter.show("Se añadió «\(track.title)» a la biblioteca")
                     telegram.discardCache(audio)
                     if let cover = await telegram.downloadCover(audio) {
                         ArtworkCache.shared.saveCover(from: cover, for: track)

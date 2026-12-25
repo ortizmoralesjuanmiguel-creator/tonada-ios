@@ -106,7 +106,7 @@ final class CoverSignatures: ObservableObject {
     func artistSorted(_ list: [Track]) -> [Track] {
         var byArtist: [String: [Track]] = [:]
         for t in list {
-            byArtist[t.artist.trimmingCharacters(in: .whitespaces).lowercased(), default: []].append(t)
+            byArtist[t.primaryArtist.trimmingCharacters(in: .whitespaces).folded, default: []].append(t)
         }
         let artists = byArtist.keys.sorted { a, b in
             if a.isEmpty != b.isEmpty { return !a.isEmpty }
@@ -130,9 +130,9 @@ final class CoverSignatures: ObservableObject {
                     var same = false
                     if !albums[i].isEmpty && albums[i] == albums[j] {
                         same = true
-                    } else if albums[i].isEmpty || albums[j].isEmpty,
-                              let a = sig[ts[i].id], let b = sig[ts[j].id],
+                    } else if let a = sig[ts[i].id], let b = sig[ts[j].id],
                               (a ^ b).nonzeroBitCount <= 4 {
+                        // Misma carátula = mismo álbum, aunque el nombre del álbum sea distinto.
                         same = true
                     }
                     if same { parent[find(i)] = find(j) }

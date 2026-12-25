@@ -28,7 +28,7 @@ struct AppleSong: Identifiable {
     let duration: Double
     let local: Bool
 
-    var key: String { title.lowercased() + "|" + artist.lowercased() }
+    var key: String { title.folded + "|" + artist.folded }
 }
 
 @MainActor
@@ -68,7 +68,7 @@ final class AppleSongsModel: ObservableObject {
     }
 
     func refreshHave(_ library: LibraryStore) {
-        have = Set(library.tracks.map { $0.title.lowercased() + "|" + $0.artist.lowercased() })
+        have = Set(library.tracks.map { $0.title.folded + "|" + $0.artist.folded })
     }
 
     func canPick(_ s: AppleSong) -> Bool { s.local && !have.contains(s.key) }
@@ -163,11 +163,11 @@ struct AppleSongsSheet: View {
     @State private var query = ""
 
     private var shown: [AppleSong] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespaces).folded
         guard !q.isEmpty else { return model.songs }
         return model.songs.filter {
-            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
-                || $0.album.lowercased().contains(q)
+            $0.title.folded.contains(q) || $0.artist.folded.contains(q)
+                || $0.album.folded.contains(q)
         }
     }
 
