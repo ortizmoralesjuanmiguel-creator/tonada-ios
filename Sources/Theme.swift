@@ -384,3 +384,518 @@ struct StarField: View {
         .allowsHitTesting(false)
     }
 }
+
+// MARK: - Carátulas
+
+extension Notification.Name {
+    static let coverUpdated = Notification.Name("coverUpdated")
+}
+
+/// Deja pasar solo unas pocas tareas a la vez (para no saturar la red con búsquedas de portadas).
+actor WorkGate {
+    private var free: Int
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    init(_ n: Int) { free = n }
+    func enter() async {
+        if free > 0 { free -= 1 } else { await withCheckedContinuation { waiters.append($0) } }
+    }
+    func leave() {
+        if waiters.isEmpty { free += 1 } else { waiters.removeFirst().resume() }
+    }
+}
+
+/// Carga y guarda carátulas. Todo el trabajo pesado se hace fuera del hilo principal.
+final class ArtworkCache: @unchecked Sendable {
+    static let shared = ArtworkCache()
+
+    private let cache = NSCache<NSString, UIImage>()
+    private let lock = NSLock()
+    private var failedOnline: Set<String>
+    private let gate = WorkGate(2)
+
+    init() {
+        failedOnline = Set(UserDefaults.standard.stringArray(forKey: "coverFailed") ?? [])
+        cache.countLimit = 400
+    }
+
+    private func isFailed(_ key: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return failedOnline.contains(key)
+    }
+
+    private func setFailed(_ key: String, _ value: Bool) {
+        lock.lock()
+        if value { failedOnline.insert(key) } else { failedOnline.remove(key) }
+        let list = Array(failedOnline)
+        lock.unlock()
+        UserDefaults.standard.set(list, forKey: "coverFailed")
+    }
+
+    /// Orden: carátula incrustada en el archivo, imagen guardada y, por último, búsqueda en internet.
+    /// `size` es el tamaño en puntos donde se va a mostrar (las listas usan imágenes pequeñas).
+    func image(for track: Track, size: CGFloat = 400) async -> UIImage? {
+        let maxPixel = size <= 110 ? 240 : 900
+        let key = "\(track.id.uuidString)-\(maxPixel)"
+        if let hit = cache.object(forKey: key as NSString) { return hit }
+        let baseKey = track.id.uuidString
+
+        if track.customCover != true, let img = await embedded(for: track, maxPixel: maxPixel) {
+            return store(img, key: key)
+        }
+
+        if let img = Self.readFile(track.coverURL, maxPixel: maxPixel) {
+            // Las miniaturas de Telegram son pequeñas: se intenta mejorarlas con una portada más grande.
+            if img.size.width < 120, !isFailed(baseKey), let data = await onlineCover(for: track),
+               let bigger = Self.downsample(data, maxPixel: maxPixel) {
+                try? data.write(to: track.coverURL, options: .atomic)
+                return store(bigger, key: key)
+            }
+            return store(img, key: key)
+        }
+
+        if !isFailed(baseKey) {
+            if let data = await onlineCover(for: track), let img = Self.downsample(data, maxPixel: maxPixel) {
+                try? data.write(to: track.coverURL, options: .atomic)
+                return store(img, key: key)
+            }
+            // Mientras buscábamos, otra tarea pudo guardar la carátula (por ejemplo, la de Telegram).
+            if let img = Self.readFile(track.coverURL, maxPixel: maxPixel) { return store(img, key: key) }
+            if !Task.isCancelled { setFailed(baseKey, true) }
+        }
+        return nil
+    }
+
+    /// Guarda una imagen descargada (por ejemplo, la miniatura de Telegram) como carátula de la canción.
+    func saveCover(from url: URL, for track: Track) {
+        guard let data = try? Data(contentsOf: url), UIImage(data: data) != nil else { return }
+        try? data.write(to: track.coverURL, options: .atomic)
+        for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
+        setFailed(track.id.uuidString, false)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
+        }
+    }
+
+    /// Carátula elegida por el usuario: manda sobre la incrustada en el archivo.
+    func setCustomCover(_ data: Data, for track: Track) {
+        try? data.write(to: track.coverURL, options: .atomic)
+        for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
+        setFailed(track.id.uuidString, false)
+        AnimatedArtMaker.purge(track.id)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
+        }
+    }
+
+    /// Para la herramienta de portadas: 0 = ya tenía, 1 = encontrada en internet, 2 = no se encontró.
+    func ensureCover(for track: Track) async -> Int {
+        if track.customCover != true, await embedded(for: track, maxPixel: 240) != nil { return 0 }
+        if FileManager.default.fileExists(atPath: track.coverURL.path) { return 0 }
+        setFailed(track.id.uuidString, false)
+        guard let data = await onlineCover(for: track),
+              Self.downsample(data, maxPixel: 240) != nil else { return 2 }
+        try? data.write(to: track.coverURL, options: .atomic)
+        for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
+        }
+        return 1
+    }
+
+    private func store(_ img: UIImage, key: String) -> UIImage {
+        cache.setObject(img, forKey: key as NSString)
+        return img
+    }
+
+    // MARK: Lectura de imágenes (sin bloquear la pantalla)
+
+    private static func readFile(_ url: URL, maxPixel: Int) -> UIImage? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return downsample(data, maxPixel: maxPixel)
+    }
+
+    static func downsample(_ data: Data, maxPixel: Int) -> UIImage? {
+        let srcOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithData(data as CFData, srcOptions) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
+    /// Carátula que ya está en el iPhone (incrustada o guardada), sin buscar nada en internet.
+    func localImage(for track: Track, maxPixel: Int = 64) async -> UIImage? {
+        if track.customCover != true, let img = await embedded(for: track, maxPixel: maxPixel) { return img }
+        return Self.readFile(track.coverURL, maxPixel: maxPixel)
+    }
+
+    private func embedded(for track: Track, maxPixel: Int) async -> UIImage? {
+        let asset = AVURLAsset(url: track.url)
+        guard let items = try? await asset.load(.commonMetadata),
+              let item = AVMetadataItem.metadataItems(
+                from: items, filteredByIdentifier: .commonIdentifierArtwork).first,
+              let data = try? await item.load(.dataValue) else { return nil }
+        return Self.downsample(data, maxPixel: maxPixel)
+    }
+
+    /// Busca la portada en el catálogo público de iTunes cuando el archivo no trae ninguna.
+    private func onlineCover(for track: Track) async -> Data? {
+        if LowPower.isOn { return nil }
+        let term = [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !term.isEmpty else { return nil }
+        var comps = URLComponents(string: "https://itunes.apple.com/search")
+        comps?.queryItems = [
+            URLQueryItem(name: "term", value: term),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "limit", value: "1")
+        ]
+        guard let url = comps?.url else { return nil }
+
+        await gate.enter()
+        defer { Task { await gate.leave() } }
+        if Task.isCancelled { return nil }
+
+        struct Reply: Decodable {
+            struct Item: Decodable { let artworkUrl100: String? }
+            let results: [Item]
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              let small = reply.results.first?.artworkUrl100 else { return nil }
+        let big = small.replacingOccurrences(of: "100x100", with: "600x600")
+        guard let imageURL = URL(string: big) else { return nil }
+        var imgRequest = URLRequest(url: imageURL)
+        imgRequest.timeoutInterval = 10
+        guard let (img, _) = try? await URLSession.shared.data(for: imgRequest) else { return nil }
+        return img
+    }
+}
+
+struct ArtworkPlaceholder: View {
+    let size: CGFloat
+    let seed: String
+    /// En ArtworkView va en falso: la silueta la recorta él, igual que con una carátula real.
+    var rounded: Bool = true
+
+    var body: some View {
+        let hue = Double(seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360.0
+        Rectangle()
+            .fill(LinearGradient(
+                colors: [Color(hue: hue, saturation: 0.45, brightness: 0.6),
+                         Color(hue: (hue + 0.1).truncatingRemainder(dividingBy: 1), saturation: 0.6, brightness: 0.32)],
+                startPoint: .topLeading, endPoint: .bottomTrailing))
+            .frame(width: size, height: size)
+            .overlay(Image(systemName: "music.note")
+                .font(.system(size: size * 0.38))
+                .foregroundStyle(.white.opacity(0.8)))
+            .clipShape(RoundedRectangle(cornerRadius: rounded ? size * 0.2 : 0, style: .continuous))
+    }
+}
+
+/// Carátula del archivo (si la tiene) o un degradado generado a partir del título.
+struct ArtworkView: View {
+    let track: Track?
+    let size: CGFloat
+    var radius: CGFloat? = nil
+    var seed: String = ""
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        let corner = radius ?? size * 0.2
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ArtworkPlaceholder(size: size, seed: track?.title ?? seed, rounded: false)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .task(id: track?.id) {
+            guard let track else { image = nil; return }
+            if let found = await ArtworkCache.shared.image(for: track, size: size) {
+                image = found
+            } else {
+                image = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { note in
+            // Solo se actualiza la carátula que cambió.
+            guard let track, (note.object as? String) == track.id.uuidString else { return }
+            Task {
+                // Solo se reemplaza si hay imagen: una búsqueda antigua que termina tarde no debe borrarla.
+                if let found = await ArtworkCache.shared.image(for: track, size: size) { image = found }
+            }
+        }
+    }
+}
+
+// MARK: - Componentes comunes
+
+struct ScreenTitle: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.inter(40, .bold))
+            .tracking(-1.5)
+            .foregroundStyle(.white)
+    }
+}
+
+struct SectionTitle: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.inter(26, .bold))
+            .tracking(-0.8)
+            .foregroundStyle(.white)
+    }
+}
+
+struct RoundIconButton: View {
+    let systemName: String
+    var size: CGFloat = 44
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Palette.chip, in: Circle())
+        }
+        .buttonStyle(PressScaleStyle())
+    }
+}
+
+struct Chip: View {
+    let text: String
+    let selected: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.inter(16, .semibold))
+            .tracking(-0.3)
+            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.65))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(selected ? Color.white.opacity(0.18) : Color.clear, in: Capsule())
+    }
+}
+
+struct ChipBar<T: Hashable>: View {
+    let items: [(T, String)]
+    @Binding var selection: T
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(items, id: \.0) { item in
+                    Button { selection = item.0 } label: {
+                        Chip(text: item.1, selected: selection == item.0)
+                    }
+                    .buttonStyle(PressScaleStyle())
+                }
+            }
+            .padding(5)
+        }
+        .background(Color.black.opacity(0.25), in: Capsule())
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct FieldBox<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .font(.inter(18, .medium))
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 24)
+            .frame(height: 58)
+            .background(Palette.field, in: Capsule())
+    }
+}
+
+func formatTime(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+    let s = Int(seconds.rounded())
+    return String(format: "%d:%02d", s / 60, s % 60)
+}
+
+extension UIImage {
+    /// Color medio de la imagen (se reduce a un solo píxel).
+    func averageColor() -> UIColor? {
+        guard let cg = cgImage else { return nil }
+        guard let ctx = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let raw = ctx.data else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let px = raw.assumingMemoryBound(to: UInt8.self)
+        return UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255,
+                       blue: CGFloat(px[2]) / 255, alpha: 1)
+    }
+}
+
+extension UIImage {
+    /// Color de fondo para el reproductor: el color más vistoso de la carátula.
+    /// Si la carátula es negra o gris, devuelve un negro o gris parecido.
+    func coverTint() -> UIColor? {
+        guard let cg = cgImage else { return nil }
+        let n = 28
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        let drawn: Bool = px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(
+                data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+            return true
+        }
+        guard drawn else { return nil }
+
+        var binW = [CGFloat](repeating: 0, count: 12)
+        var binR = [CGFloat](repeating: 0, count: 12)
+        var binG = [CGFloat](repeating: 0, count: 12)
+        var binB = [CGFloat](repeating: 0, count: 12)
+        var sumS: CGFloat = 0, sumV: CGFloat = 0
+        var tr: CGFloat = 0, tg: CGFloat = 0, tb: CGFloat = 0
+        let count = CGFloat(n * n)
+
+        for i in 0..<(n * n) {
+            let r = CGFloat(px[i * 4]) / 255
+            let g = CGFloat(px[i * 4 + 1]) / 255
+            let b = CGFloat(px[i * 4 + 2]) / 255
+            var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 0
+            UIColor(red: r, green: g, blue: b, alpha: 1).getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+            sumS += s; sumV += v
+            tr += r; tg += g; tb += b
+            let w = s * s * v + 0.0001
+            let bin = min(11, Int(h * 12))
+            binW[bin] += w; binR[bin] += r * w; binG[bin] += g * w; binB[bin] += b * w
+        }
+
+        let avgS = sumS / count
+        let avgV = sumV / count
+
+        // Carátula casi sin color: negro, gris o blanco.
+        if avgS < 0.14 {
+            let level = min(0.5, avgV * 0.85)
+            return UIColor(white: level, alpha: 1)
+        }
+
+        guard let best = binW.indices.max(by: { binW[$0] < binW[$1] }), binW[best] > 0.01 else {
+            return UIColor(red: tr / count, green: tg / count, blue: tb / count, alpha: 1)
+        }
+        let dom = UIColor(red: binR[best] / binW[best], green: binG[best] / binW[best],
+                          blue: binB[best] / binW[best], alpha: 1)
+        var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 0
+        dom.getHue(&h, saturation: &s, brightness: &v, alpha: &a)
+
+        // Más intenso: saturación alta; el brillo sigue a la carátula (oscura = fondo oscuro).
+        let sat = min(1, max(s, 0.45) * 1.2)
+        let bright = min(0.9, max(0.2, avgV * 0.45 + v * 0.55))
+        return UIColor(hue: h, saturation: sat, brightness: bright, alpha: 1)
+    }
+}
+
+/// Color de respaldo para canciones sin carátula (siempre el mismo para la misma canción).
+func fallbackTint(for track: Track) -> Color {
+    var hash = 0
+    for u in (track.title + track.artist).unicodeScalars { hash = (hash &* 31 &+ Int(u.value)) % 360 }
+    return Color(UIColor(hue: CGFloat(hash) / 360, saturation: 0.65, brightness: 0.55, alpha: 1))
+}
+
+// MARK: - Icono animado play / pausa
+
+struct PlayPauseShape: Shape {
+    /// 0 = triángulo de play, 1 = dos barras de pausa.
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    // El triángulo se forma con dos piezas que se solapan un poco (sin costura).
+    // La punta tiene dos puntos muy juntos para que ninguna pieza se colapse del todo.
+    private static let playLeft: [CGPoint] = [
+        CGPoint(x: 0.08, y: 0), CGPoint(x: 0.52, y: 0.247),
+        CGPoint(x: 0.52, y: 0.753), CGPoint(x: 0.08, y: 1)
+    ]
+    private static let playRight: [CGPoint] = [
+        CGPoint(x: 0.50, y: 0.236), CGPoint(x: 0.97, y: 0.48),
+        CGPoint(x: 0.97, y: 0.52), CGPoint(x: 0.50, y: 0.764)
+    ]
+    private static let pauseLeft: [CGPoint] = [
+        CGPoint(x: 0.18, y: 0), CGPoint(x: 0.40, y: 0),
+        CGPoint(x: 0.40, y: 1), CGPoint(x: 0.18, y: 1)
+    ]
+    private static let pauseRight: [CGPoint] = [
+        CGPoint(x: 0.60, y: 0), CGPoint(x: 0.82, y: 0),
+        CGPoint(x: 0.82, y: 1), CGPoint(x: 0.60, y: 1)
+    ]
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for (from, to) in [(Self.playLeft, Self.pauseLeft), (Self.playRight, Self.pauseRight)] {
+            let pts: [CGPoint] = zip(from, to).map { a, b in
+                CGPoint(
+                    x: rect.minX + (a.x + (b.x - a.x) * progress) * rect.width,
+                    y: rect.minY + (a.y + (b.y - a.y) * progress) * rect.height
+                )
+            }
+            path.move(to: pts[0])
+            for p in pts.dropFirst() { path.addLine(to: p) }
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
+struct PlayPauseIcon: View {
+    let isPlaying: Bool
+    var size: CGFloat = 30
+
+    var body: some View {
+        let shape = PlayPauseShape(progress: isPlaying ? 1 : 0)
+        ZStack {
+            shape.fill()
+            shape.stroke(style: StrokeStyle(lineWidth: size * 0.1, lineJoin: .round))
+        }
+        // La forma cambia suave y sin rebote (el rebote deformaba el triángulo).
+        .animation(.easeInOut(duration: 0.26), value: isPlaying)
+        .frame(width: size * 0.7, height: size * 0.7)
+        .frame(width: size, height: size)
+        // Un pequeño "pop" aparte, que no toca la forma.
+        .scaleEffect(isPlaying ? 1 : 0.92)
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isPlaying)
+    }
+}
+
+/// Efecto de "hundirse" al pulsar un botón.
+struct PressScaleStyle: ButtonStyle {
+    var scale: CGFloat = 0.9
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.62), value: configuration.isPressed)
+    }
+}
