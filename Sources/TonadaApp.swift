@@ -52,7 +52,7 @@ struct TonadaApp: App {
                     player.libraryProvider = { [library] in library.tracks }
                     player.restore(from: library.tracks)
                     player.onListen = { [stats] track, secs in stats.add(secs, track: track) }
-                    await library.fillAlbums()
+                    await library.autoAlbums()
                 }
                 .alert("Aviso", isPresented: Binding(
                     get: { telegram.errorText != nil },

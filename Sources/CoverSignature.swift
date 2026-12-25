@@ -1,0 +1,172 @@
+import SwiftUI
+
+/// Huella pequeña de la carátula de cada canción. Sirve para juntar las canciones que tienen
+/// la misma carátula aunque no tengan nombre de álbum (como hace Apple Music con los álbumes).
+@MainActor
+final class CoverSignatures: ObservableObject {
+    static let shared = CoverSignatures()
+
+    /// Sube cuando hay huellas nuevas, para que las listas se vuelvan a ordenar.
+    @Published private(set) var version = 0
+    private(set) var sig: [UUID: UInt64] = [:]
+    private var none: Set<UUID> = []
+    private var running = false
+    var isRunning: Bool { running }
+    private let key = "coverSigs"
+
+    init() {
+        let saved = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        for (k, v) in saved {
+            guard let id = UUID(uuidString: k) else { continue }
+            if v == "-" { none.insert(id) } else if let n = UInt64(v) { sig[id] = n }
+        }
+        NotificationCenter.default.addObserver(forName: .coverUpdated, object: nil, queue: .main) { [weak self] note in
+            guard let s = note.object as? String, let id = UUID(uuidString: s) else { return }
+            Task { @MainActor in self?.forget(id) }
+        }
+    }
+
+    private func forget(_ id: UUID) {
+        sig[id] = nil
+        none.remove(id)
+    }
+
+    private func save() {
+        var out: [String: String] = [:]
+        for (id, n) in sig { out[id.uuidString] = String(n) }
+        for id in none { out[id.uuidString] = "-" }
+        UserDefaults.standard.set(out, forKey: key)
+    }
+
+    /// Calcula en segundo plano las huellas que falten.
+    func ensure(_ tracks: [Track]) {
+        guard !running, !LowPower.isOn else { return }
+        let todo = tracks.filter { sig[$0.id] == nil && !none.contains($0.id) }
+        guard !todo.isEmpty else { return }
+        running = true
+        Task { [weak self] in
+            var count = 0
+            var start = 0
+            while start < todo.count {
+                let chunk = Array(todo[start..<min(start + 6, todo.count)])
+                start += 6
+                var results: [(UUID, UInt64?)] = []
+                await withTaskGroup(of: (UUID, UInt64?).self) { group in
+                    for t in chunk {
+                        group.addTask {
+                            guard let img = await ArtworkCache.shared.localImage(for: t, maxPixel: 64) else {
+                                return (t.id, nil)
+                            }
+                            return (t.id, CoverSignatures.hash(img))
+                        }
+                    }
+                    for await r in group { results.append(r) }
+                }
+                guard let self else { return }
+                for (id, h) in results {
+                    if let h { self.sig[id] = h } else { self.none.insert(id) }
+                }
+                count += chunk.count
+                if count >= 120 { count = 0; self.version += 1 }
+            }
+            guard let self else { return }
+            self.save()
+            self.running = false
+            self.version += 1
+        }
+    }
+
+    /// Huella de 64 bits: la imagen en 8×8 grises, cada punto más claro o más oscuro que el promedio.
+    nonisolated static func hash(_ image: UIImage) -> UInt64? {
+        guard let cg = image.cgImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 64)
+        var ok = false
+        px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: 8, height: 8, bitsPerComponent: 8,
+                                      bytesPerRow: 8, space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+            ok = true
+        }
+        guard ok else { return nil }
+        let avg = px.reduce(0) { $0 + Int($1) } / 64
+        var h: UInt64 = 0
+        for (i, v) in px.enumerated() where Int(v) >= avg { h |= (1 as UInt64) << UInt64(i) }
+        return h
+    }
+
+    private func norm(_ s: String?) -> String {
+        (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+    }
+
+    /// Orden por artista como en Apple Music: dentro de cada artista, los álbumes completos juntos.
+    /// Una canción sin nombre de álbum se junta con las que tienen la misma carátula.
+    func artistSorted(_ list: [Track]) -> [Track] {
+        var byArtist: [String: [Track]] = [:]
+        for t in list {
+            byArtist[t.artist.trimmingCharacters(in: .whitespaces).lowercased(), default: []].append(t)
+        }
+        let artists = byArtist.keys.sorted { a, b in
+            if a.isEmpty != b.isEmpty { return !a.isEmpty }
+            return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+        }
+
+        var out: [Track] = []
+        out.reserveCapacity(list.count)
+        for artist in artists {
+            let ts = byArtist[artist] ?? []
+            let n = ts.count
+            var parent = Array(0..<n)
+            func find(_ x: Int) -> Int {
+                var x = x
+                while parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }
+                return x
+            }
+            let albums = ts.map { norm($0.album) }
+            for i in 0..<n {
+                for j in (i + 1)..<max(n, i + 1) {
+                    var same = false
+                    if !albums[i].isEmpty && albums[i] == albums[j] {
+                        same = true
+                    } else if albums[i].isEmpty || albums[j].isEmpty,
+                              let a = sig[ts[i].id], let b = sig[ts[j].id],
+                              (a ^ b).nonzeroBitCount <= 4 {
+                        same = true
+                    }
+                    if same { parent[find(i)] = find(j) }
+                }
+            }
+            var groups: [Int: [Track]] = [:]
+            var label: [Int: String] = [:]
+            for i in 0..<n {
+                let r = find(i)
+                groups[r, default: []].append(ts[i])
+                let candidate = (ts[i].album ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+                    ? ts[i].title : (ts[i].album ?? "")
+                if let cur = label[r] {
+                    // Si el grupo tiene nombre de álbum, ese manda.
+                    let curIsAlbum = !norm(cur).isEmpty && ts.contains { ($0.album ?? "") == cur }
+                    let candIsAlbum = !norm(ts[i].album).isEmpty
+                    if candIsAlbum && !curIsAlbum { label[r] = candidate }
+                    else if candIsAlbum == curIsAlbum,
+                            candidate.localizedCaseInsensitiveCompare(cur) == .orderedAscending {
+                        label[r] = candidate
+                    }
+                } else {
+                    label[r] = candidate
+                }
+            }
+            let order = groups.keys.sorted {
+                (label[$0] ?? "").localizedCaseInsensitiveCompare(label[$1] ?? "") == .orderedAscending
+            }
+            for r in order {
+                out.append(contentsOf: (groups[r] ?? []).sorted {
+                    $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+                })
+            }
+        }
+        return out
+    }
+}

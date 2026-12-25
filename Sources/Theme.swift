@@ -356,6 +356,12 @@ final class ArtworkCache: @unchecked Sendable {
         return UIImage(cgImage: cg)
     }
 
+    /// Carátula que ya está en el iPhone (incrustada o guardada), sin buscar nada en internet.
+    func localImage(for track: Track, maxPixel: Int = 64) async -> UIImage? {
+        if track.customCover != true, let img = await embedded(for: track, maxPixel: maxPixel) { return img }
+        return Self.readFile(track.coverURL, maxPixel: maxPixel)
+    }
+
     private func embedded(for track: Track, maxPixel: Int) async -> UIImage? {
         let asset = AVURLAsset(url: track.url)
         guard let items = try? await asset.load(.commonMetadata),

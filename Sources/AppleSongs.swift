@@ -189,7 +189,7 @@ struct AppleSongsSheet: View {
                     ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.top, 40)
                     Spacer()
                 case .denied:
-                    Text("No tengo permiso para leer tu música. Ve a Ajustes del iPhone → JYVEN y activa «Contenido multimedia y Apple Music».")
+                    Text("No tengo permiso para leer tu música. Ve a Ajustes del iPhone → JYVEN Music y activa «Contenido multimedia y Apple Music».")
                         .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                         .lineSpacing(4)
                     Spacer()

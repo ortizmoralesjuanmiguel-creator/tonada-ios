@@ -142,6 +142,52 @@ final class LibraryStore: ObservableObject {
 
     private var fillingAlbums = false
 
+    /// Rellena álbumes y luego junta en el mismo álbum las canciones que tienen la misma carátula.
+    func autoAlbums() async {
+        await fillAlbums()
+        guard !LowPower.isOn else { return }
+        let covers = CoverSignatures.shared
+        covers.ensure(tracks)
+        var waited = 0
+        while covers.isRunning && waited < 600 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            waited += 1
+        }
+        unifyByCover(covers.sig)
+    }
+
+    /// Si una canción no tiene álbum y otra del mismo artista tiene la misma carátula,
+    /// hereda el álbum (y el año) de esa. Nunca mezcla álbumes con nombre distinto.
+    func unifyByCover(_ sig: [UUID: UInt64]) {
+        func clean(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        var byArtist: [String: [Int]] = [:]
+        for (i, t) in tracks.enumerated() where sig[t.id] != nil {
+            byArtist[t.artist.trimmingCharacters(in: .whitespaces).lowercased(), default: []].append(i)
+        }
+        var changed = false
+        for (_, idx) in byArtist {
+            let named = idx.filter { !clean(tracks[$0].album).isEmpty }
+            guard !named.isEmpty else { continue }
+            for i in idx where clean(tracks[i].album).isEmpty {
+                guard let a = sig[tracks[i].id] else { continue }
+                var best: Int? = nil
+                var bestDist = 5
+                for j in named {
+                    guard let b = sig[tracks[j].id] else { continue }
+                    let d = (a ^ b).nonzeroBitCount
+                    if d < bestDist { bestDist = d; best = j }
+                }
+                if let j = best {
+                    tracks[i].album = tracks[j].album
+                    if tracks[i].year == nil { tracks[i].year = tracks[j].year }
+                    tracks[i].albumChecked = true
+                    changed = true
+                }
+            }
+        }
+        if changed { save() }
+    }
+
     /// Lee el álbum de cada archivo (y, si falta, lo busca en iTunes) sin bloquear la interfaz.
     func fillAlbums() async {
         guard !fillingAlbums, !LowPower.isOn else { return }
@@ -155,6 +201,10 @@ final class LibraryStore: ObservableObject {
             guard !updates.isEmpty else { return }
             for (id, value) in updates {
                 guard let i = tracks.firstIndex(where: { $0.id == id }) else { continue }
+                if let cur = tracks[i].album, !cur.trimmingCharacters(in: .whitespaces).isEmpty {
+                    tracks[i].albumChecked = true
+                    continue
+                }
                 tracks[i].album = value.0
                 tracks[i].year = value.1
                 tracks[i].albumChecked = true

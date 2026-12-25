@@ -613,7 +613,7 @@ struct BackupSheet: View {
                 }
                 .padding(.top, 20)
 
-                Text("Guarda un archivo con tus playlists, favoritas y los datos de tus canciones (artista, álbum, año). Las canciones en sí ya están en Archivos › En mi iPhone › JYVEN, así que no van dentro de la copia.")
+                Text("Guarda un archivo con tus playlists, favoritas y los datos de tus canciones (artista, álbum, año). Las canciones en sí ya están en Archivos › En mi iPhone › JYVEN Music, así que no van dentro de la copia.")
                     .font(.inter(16)).foregroundStyle(Palette.secondaryText).lineSpacing(3)
 
                 Button { export() } label: {
@@ -704,6 +704,7 @@ struct CoverSearchSheet: View {
     @State private var loading = false
     @State private var searched = false
     @State private var saving = false
+    @State private var showWeb = false
 
     var body: some View {
         ZStack {
@@ -770,12 +771,27 @@ struct CoverSearchSheet: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
+                Button { showWeb = true } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "safari")
+                        Text("Buscar desde el navegador")
+                    }
+                    .font(.inter(17, .bold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 52)
+                    .background(Color.white.opacity(0.14), in: Capsule())
+                }
+                .buttonStyle(PressScaleStyle())
+                .padding(.bottom, 10)
             }
             .padding(.horizontal, 22)
         }
         .preferredColorScheme(.dark)
         .presentationDetents([.large])
+        .sheet(isPresented: $showWeb) {
+            CoverWebSheet(track: track,
+                          term: term.isEmpty ? track.title : term,
+                          onDone: { dismiss() })
+        }
         .onAppear {
             if term.isEmpty {
                 term = [track.primaryArtist == "Artista desconocido" ? "" : track.primaryArtist, track.title]

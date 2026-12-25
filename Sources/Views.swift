@@ -62,7 +62,7 @@ struct MainTabs: View {
             Text("«\(player.failedTrack?.title ?? "")» está dañada o tiene un formato que el iPhone no puede reproducir. Puedes eliminarla y volver a descargarla.")
         }
         .onChange(of: library.tracks.count) { _ in
-            Task { await library.fillAlbums() }
+            Task { await library.autoAlbums() }
         }
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingView()
@@ -182,6 +182,7 @@ struct HomeView: View {
     let goTo: (AppTab) -> Void
 
     @EnvironmentObject var stats: ListenStats
+    @ObservedObject private var covers = CoverSignatures.shared
     @AppStorage("homeSort") private var sortRaw = HomeSort.recent.rawValue
     @State private var query = ""
 
@@ -196,12 +197,8 @@ struct HomeView: View {
         case .title:
             return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         case .artist:
-            return list.sorted {
-                if $0.artist.isEmpty != $1.artist.isEmpty { return !$0.artist.isEmpty }
-                let c = $0.artist.localizedCaseInsensitiveCompare($1.artist)
-                if c != .orderedSame { return c == .orderedAscending }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
+            // Por artista, con los álbumes completos juntos (y las canciones de la misma carátula).
+            return covers.artistSorted(list)
         case .duration:
             return list.sorted { $0.duration > $1.duration }
         case .mostPlayed:
@@ -225,10 +222,10 @@ struct HomeView: View {
         return String(c)
     }
 
-    private var sections: [(letter: String, tracks: [Track])] {
+    private func makeSections(_ list: [Track]) -> [(letter: String, tracks: [Track])] {
         guard grouped else { return [] }
         var dict: [String: [Track]] = [:]
-        for t in shown { dict[letter(for: t), default: []].append(t) }
+        for t in list { dict[letter(for: t), default: []].append(t) }
         let keys = dict.keys.sorted { a, b in
             if a == "#" { return false }
             if b == "#" { return true }
@@ -247,6 +244,8 @@ struct HomeView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
+        let shownList = shown
+        let secs = makeSections(shownList)
         ZStack {
             Backdrop(glow: true)
             ScrollView {
@@ -289,7 +288,7 @@ struct HomeView: View {
                                 HStack {
                                     SectionTitle(text: "Tus canciones")
                                     Spacer()
-                                    Text("\(shown.count)")
+                                    Text("\(shownList.count)")
                                         .font(.inter(17, .semibold))
                                         .foregroundStyle(Palette.secondaryText)
                                     Image(systemName: "chevron.right")
@@ -336,24 +335,24 @@ struct HomeView: View {
                             }
                             .padding(.bottom, 14)
 
-                            if shown.isEmpty {
+                            if shownList.isEmpty {
                                 Text("No hay resultados.")
                                     .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                             }
                             if grouped {
-                                ForEach(sections, id: \.letter) { sec in
+                                ForEach(secs, id: \.letter) { sec in
                                     Text(sec.letter)
                                         .font(.inter(22, .bold))
                                         .foregroundStyle(.white)
                                         .padding(.top, 18).padding(.bottom, 6)
                                         .id("sec-\(sec.letter)")
                                     ForEach(sec.tracks) { t in
-                                        TrackRow(track: t, list: shown, compact: true)
+                                        TrackRow(track: t, list: shownList, compact: true)
                                     }
                                 }
                             } else {
-                                ForEach(shown) { t in
-                                    TrackRow(track: t, list: shown, compact: true)
+                                ForEach(shownList) { t in
+                                    TrackRow(track: t, list: shownList, compact: true)
                                 }
                             }
                         }
@@ -366,9 +365,15 @@ struct HomeView: View {
             .scrollDismissesKeyboard(.interactively)
             // Con las letras a la derecha no hace falta la barra; en los otros órdenes sí se ve.
             .scrollIndicators(grouped ? .hidden : .visible)
+            .task(id: sortRaw) {
+                if sort == .artist { covers.ensure(library.tracks) }
+            }
+            .onChange(of: library.tracks.count) { _ in
+                if sort == .artist { covers.ensure(library.tracks) }
+            }
 
-            if grouped && !sections.isEmpty {
-                IndexBar(letters: sections.map { $0.letter }, color: themes.theme.bright) { l in
+            if grouped && !secs.isEmpty {
+                IndexBar(letters: secs.map { $0.letter }, color: themes.theme.bright) { l in
                     proxy.scrollTo("sec-\(l)", anchor: .top)
                 }
             }
@@ -463,12 +468,21 @@ struct TrackRow: View {
     @State private var dragX: CGFloat = 0
     @State private var crossed = false
     @State private var swiping = false
+    @State private var queuedFlash = false
     @State private var longFired = false
 
     /// Cuánto hay que deslizar (ya con la zona muerta) para que se active.
     private let armAt: CGFloat = 64
 
-    /// Deslizar a la derecha = favorita; a la izquierda = añadir al final de la cola.
+    private func showQueued() {
+        Haptics.tap(.medium)
+        withAnimation(.easeOut(duration: 0.2)) { queuedFlash = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            withAnimation(.easeIn(duration: 0.25)) { queuedFlash = false }
+        }
+    }
+
+    /// Deslizar a la derecha = favorita; a la izquierda = reproducir justo después de la actual.
     var body: some View {
         ZStack {
             HStack {
@@ -485,8 +499,19 @@ struct TrackRow: View {
             .animation(.easeOut(duration: 0.12), value: crossed)
             .padding(.horizontal, 10)
 
+            if queuedFlash {
+                Label("Suena a continuación", systemImage: "text.insert")
+                    .font(.inter(15, .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(themes.theme.bright, in: Capsule())
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .zIndex(2)
+            }
+
             rowContent
                 .offset(x: dragX)
+                .opacity(queuedFlash ? 0.25 : 1)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 16)
                         .onChanged { v in
@@ -508,7 +533,9 @@ struct TrackRow: View {
                             if dragX >= armAt {
                                 library.toggleFavorite(track)
                             } else if dragX <= -armAt {
-                                player.addToQueue(track)
+                                // Va justo después de la que suena (al final de la cola nunca se oiría).
+                                player.playNext(track)
+                                showQueued()
                             }
                             crossed = false
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { dragX = 0 }
@@ -676,7 +703,7 @@ struct RowLongPress: UIViewRepresentable {
             while let s = p, !(s is UIScrollView) { p = s.superview }
             guard let scroll = p else { return }
             let r = UILongPressGestureRecognizer(target: self, action: #selector(handle(_:)))
-            r.minimumPressDuration = 0.45
+            r.minimumPressDuration = 3.0
             r.allowableMovement = 10
             r.cancelsTouchesInView = false
             r.delegate = self
@@ -949,8 +976,9 @@ struct TrackListScreen: View {
                         Text("No hay resultados.")
                             .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                     }
-                    ForEach(shown) { t in
-                        TrackRow(track: t, list: shown, compact: true)
+                    let shownList = shown
+                    ForEach(shownList) { t in
+                        TrackRow(track: t, list: shownList, compact: true)
                     }
                     BottomSpacer()
                 }
@@ -1584,6 +1612,60 @@ struct QueueChips: View {
     }
 }
 
+/// Fila de "Seguir reproduciendo": deslizar hacia la derecha la quita de la cola.
+struct QueueRow: View {
+    let track: Track
+    let onTap: () -> Void
+    let onRemove: () -> Void
+    @State private var dx: CGFloat = 0
+    @State private var dragging = false
+
+    var body: some View {
+        Button {
+            if !dragging { onTap() }
+        } label: {
+            HStack(spacing: 12) {
+                ArtworkView(track: track, size: 46, radius: 6)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(track.title)
+                        .font(.inter(16, .regular)).tracking(-0.3)
+                        .foregroundStyle(.white).lineLimit(1)
+                    Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
+                        .font(.inter(13, .regular)).tracking(-0.2)
+                        .foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .offset(x: dx)
+        .opacity(1 - Double(min(dx, 300)) / 420)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 20)
+                .onChanged { v in
+                    guard abs(v.translation.width) > abs(v.translation.height) * 1.5 || dragging else { return }
+                    dragging = true
+                    dx = max(0, v.translation.width)
+                }
+                .onEnded { v in
+                    if dragging && v.translation.width > 90 {
+                        Haptics.tap()
+                        withAnimation(.easeOut(duration: 0.18)) { dx = 500 }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                            onRemove()
+                            dx = 0
+                            dragging = false
+                        }
+                    } else {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dx = 0 }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { dragging = false }
+                    }
+                }
+        )
+    }
+}
+
 /// "Seguir reproduciendo": lista de lo que viene, con asas para reordenar.
 struct QueueList: View {
     @EnvironmentObject var player: PlayerService
@@ -1591,31 +1673,16 @@ struct QueueList: View {
     var body: some View {
         List {
             ForEach(Array(player.upNext.enumerated()), id: \.offset) { offset, t in
-                Button { player.jumpToUpNext(offset) } label: {
-                    HStack(spacing: 12) {
-                        ArtworkView(track: t, size: 46, radius: 6)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(t.title)
-                                .font(.inter(16, .regular)).tracking(-0.3)
-                                .foregroundStyle(.white).lineLimit(1)
-                            Text(t.artist.isEmpty ? "Artista desconocido" : t.artist)
-                                .font(.inter(13, .regular)).tracking(-0.2)
-                                .foregroundStyle(Color.white.opacity(0.6)).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 3, leading: 23, bottom: 3, trailing: 12))
+                QueueRow(track: t,
+                         onTap: { player.jumpToUpNext(offset) },
+                         onRemove: { player.removeUpNext(at: IndexSet(integer: offset)) })
+                    .deleteDisabled(true)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 12))
             }
             .onMove { source, destination in
                 player.moveUpNext(from: source, to: destination)
-            }
-            .onDelete { offsets in
-                player.removeUpNext(at: offsets)
             }
         }
         .listStyle(.plain)
@@ -1796,7 +1863,7 @@ struct SettingsView: View {
 
                         SettingsCard {
                             SettingsRow(icon: "folder.fill", title: "Tu música",
-                                        subtitle: "\(library.tracks.count) canciones. Están en Archivos › En mi iPhone › JYVEN › Music.")
+                                        subtitle: "\(library.tracks.count) canciones. Están en Archivos › En mi iPhone › JYVEN Music › Music.")
                             ImportButton()
                                 .padding(.top, 8)
                         }
@@ -1807,7 +1874,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN 1.1.3")
+                                        subtitle: "JYVEN Music 1.1.3")
                         }
 
                         BottomSpacer()
