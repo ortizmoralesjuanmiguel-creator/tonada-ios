@@ -265,7 +265,7 @@ struct HomeView: View {
                     HStack {
                         Image(systemName: "music.note")
                             .font(.system(size: 28, weight: .bold))
-                            .foregroundStyle(themes.theme.iconColor)
+                            .foregroundStyle(themes.theme.iconAccent)
                         ScreenTitle(text: "Inicio")
                         Spacer()
                         ImportButton()
@@ -321,7 +321,7 @@ struct HomeView: View {
                                 }
                                 .foregroundStyle(.black)
                                 .frame(maxWidth: .infinity).frame(height: 46)
-                                .background(themes.theme.bright, in: Capsule())
+                                .background(themes.theme.accent, in: Capsule())
                             }
                             .buttonStyle(PressScaleStyle())
                             .padding(.bottom, 18)
@@ -449,7 +449,7 @@ struct EmptyHomeCard: View {
                         .font(.inter(17, .bold)).tracking(-0.3)
                         .foregroundStyle(.black)
                         .padding(.horizontal, 22).frame(height: 52)
-                        .background(themes.theme.bright, in: Capsule())
+                        .background(themes.theme.accent, in: Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
                 ImportButton()
@@ -503,7 +503,7 @@ struct TrackRow: View {
                     .opacity(dragX < -20 ? 1 : 0)
             }
             .font(.system(size: 24, weight: .semibold))
-            .foregroundStyle(themes.starColor)
+            .foregroundStyle(themes.starFill)
             .scaleEffect(crossed ? 1.25 : 0.9)
             .opacity(crossed ? 1 : 0.55)
             .animation(.easeOut(duration: 0.12), value: crossed)
@@ -514,7 +514,7 @@ struct TrackRow: View {
                     .font(.inter(15, .bold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(themes.theme.bright, in: Capsule())
+                    .background(themes.theme.accent, in: Capsule())
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     .zIndex(2)
             }
@@ -583,13 +583,13 @@ struct TrackRow: View {
                     VStack(alignment: .leading, spacing: compact ? 1 : 6) {
                         Text(track.title)
                             .font(compact ? .inter(17, .regular) : .inter(19, .semibold)).tracking(compact ? -0.3 : -0.5)
-                            .foregroundStyle(isCurrent ? themes.theme.bright : Color.white)
+                            .foregroundStyle(isCurrent ? themes.theme.accent : AnyShapeStyle(Color.white))
                             .lineLimit(1)
                         HStack(spacing: 6) {
                             if track.isFavorite {
                                 Image(systemName: "star.fill")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(themes.starColor)
+                                    .foregroundStyle(themes.starFill)
                             }
                             Text(track.artist.isEmpty ? "Artista desconocido" : track.artist)
                                 .font(compact ? .inter(14, .regular) : .inter(16, .medium)).tracking(-0.3)
@@ -606,7 +606,7 @@ struct TrackRow: View {
             if selection.active {
                 Image(systemName: selection.ids.contains(track.id) ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 24))
-                    .foregroundStyle(selection.ids.contains(track.id) ? themes.theme.bright : Palette.secondaryText)
+                    .foregroundStyle(selection.ids.contains(track.id) ? themes.theme.accent : AnyShapeStyle(Palette.secondaryText))
                     .frame(width: 32, height: compact ? 36 : 44)
             } else {
             Menu {
@@ -629,11 +629,11 @@ struct TrackRow: View {
                 Button { showEdit = true } label: {
                     Label("Editar información", systemImage: "pencil")
                 }
-                Button(role: .destructive) {
-                    player.stopIfPlaying(track)
-                    library.remove(track)
+                Button {
+                    Haptics.tap(.medium)
+                    selection.start(track.id)
                 } label: {
-                    Label("Eliminar de la biblioteca", systemImage: "trash")
+                    Label("Seleccionar", systemImage: "checkmark.circle")
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -646,19 +646,6 @@ struct TrackRow: View {
         }
         .frame(height: compact ? 54 : nil)   // altura fija: la barra de desplazamiento calcula bien el largo
         .background(selection.active && selection.ids.contains(track.id) ? Color.white.opacity(0.10) : Color.clear)
-        // Mantener pulsada la fila empieza la selección. Se hace con un reconocedor de UIKit que no
-        // estorba al scroll (el gesto de SwiftUI bloqueaba el desplazamiento al tocar una canción).
-        .background(RowLongPress(onBegan: {
-            longFired = true
-            if selection.active {
-                selection.toggle(track.id)
-            } else {
-                Haptics.tap(.medium)
-                selection.start(track.id)
-            }
-        }, onFinished: {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { longFired = false }
-        }))
         .sheet(isPresented: $showEdit) { EditTrackSheet(track: track) }
         .background(Color.clear.sheet(isPresented: $showAddPlaylist) {
             AddToPlaylistSheet(trackIDs: [track.id])
@@ -1336,6 +1323,9 @@ struct NowPlayingView: View {
             if mode == .queue {
                 HStack(spacing: 14) {
                     ArtworkView(track: track, size: 70, radius: 12)
+                        .onTapGesture {
+                            withAnimation(.easeInOut(duration: 0.3)) { mode = .artwork }
+                        }
                     titleBlock(track, big: false)
                     Spacer(minLength: 0)
                     favoriteAndMenu(track, isFavorite: isFavorite)
@@ -1799,7 +1789,7 @@ struct SettingsView: View {
                                         Circle()
                                             .fill(option == .oled
                                                   ? AnyShapeStyle(Color.black)
-                                                  : AnyShapeStyle(LinearGradient(colors: [option.color, .black],
+                                                  : AnyShapeStyle(LinearGradient(colors: [option.color, option.secondColor ?? option.color.opacity(0.55), .black],
                                                                                  startPoint: .top, endPoint: .bottom)))
                                             .frame(width: 36, height: 36)
                                             .overlay(
@@ -1930,7 +1920,7 @@ struct SettingsRow: View {
         HStack(spacing: 16) {
             Image(systemName: icon)
                 .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(themes.theme.cardIconColor)
+                .foregroundStyle(themes.theme.cardIconAccent)
                 .frame(width: 44, height: 44)
                 .background(Color.white.opacity(0.08), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
@@ -2126,7 +2116,7 @@ struct LyricsSearchSheet: View {
                     Text("Buscar")
                         .font(.inter(18, .bold)).foregroundStyle(.black)
                         .frame(maxWidth: .infinity).frame(height: 52)
-                        .background(themes.theme.bright, in: Capsule())
+                        .background(themes.theme.accent, in: Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
 
@@ -2152,7 +2142,7 @@ struct LyricsSearchSheet: View {
                                     Spacer(minLength: 8)
                                     VStack(alignment: .trailing, spacing: 3) {
                                         if r.synced != nil {
-                                            Text("Sincronizada").font(.inter(12, .bold)).foregroundStyle(themes.theme.bright)
+                                            Text("Sincronizada").font(.inter(12, .bold)).foregroundStyle(themes.theme.accent)
                                         }
                                         if r.duration > 0 {
                                             Text(String(format: "%d:%02d", Int(r.duration) / 60, Int(r.duration) % 60))

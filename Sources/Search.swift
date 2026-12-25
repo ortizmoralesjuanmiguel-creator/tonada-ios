@@ -259,7 +259,7 @@ struct SearchView: View {
                                 Button(action: sendQuery) {
                                     Image(systemName: "arrow.up.circle.fill")
                                         .font(.system(size: 30))
-                                        .foregroundStyle(themes.theme.bright)
+                                        .foregroundStyle(themes.theme.accent)
                                 }
                                 .buttonStyle(PressScaleStyle())
                             }
@@ -324,7 +324,7 @@ struct SearchView: View {
                     .font(.inter(22, .bold)).tracking(-0.6).foregroundStyle(.white)
                 Spacer()
                 Button { model.clearHistory() } label: {
-                    Text("Borrar").font(.inter(15, .semibold)).foregroundStyle(themes.theme.bright)
+                    Text("Borrar").font(.inter(15, .semibold)).foregroundStyle(themes.theme.accent)
                 }
                 .buttonStyle(PressScaleStyle())
             }
@@ -522,7 +522,7 @@ struct InlineRow: View {
                                 .font(.system(size: 18, weight: .semibold))
                         }
                     }
-                    .foregroundStyle(saved ? themes.theme.bright : .white)
+                    .foregroundStyle(saved ? themes.theme.accent : AnyShapeStyle(Color.white))
                     .frame(width: 52, height: 52)
                     .background(Palette.chip, in: Circle())
                 }

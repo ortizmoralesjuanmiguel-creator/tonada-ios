@@ -221,7 +221,7 @@ struct AppleSongsSheet: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let s = model.summary {
-                Text(s).font(.inter(16, .semibold)).foregroundStyle(themes.theme.bright)
+                Text(s).font(.inter(16, .semibold)).foregroundStyle(themes.theme.accent)
             }
             FieldBox {
                 HStack(spacing: 10) {
@@ -243,7 +243,7 @@ struct AppleSongsSheet: View {
                     }
                 } label: {
                     Text("Seleccionar todo")
-                        .font(.inter(16, .semibold)).foregroundStyle(themes.theme.bright)
+                        .font(.inter(16, .semibold)).foregroundStyle(themes.theme.accent)
                 }
                 .buttonStyle(PressScaleStyle())
                 Spacer()
@@ -269,7 +269,7 @@ struct AppleSongsSheet: View {
                     .font(.inter(18, .bold))
                     .foregroundStyle(model.selected.isEmpty ? Palette.secondaryText : Color.black)
                     .frame(maxWidth: .infinity).frame(height: 56)
-                    .background(model.selected.isEmpty ? Palette.field : themes.theme.bright, in: Capsule())
+                    .background(model.selected.isEmpty ? AnyShapeStyle(Palette.field) : themes.theme.accent, in: Capsule())
             }
             .buttonStyle(PressScaleStyle())
             .disabled(model.selected.isEmpty)
@@ -284,7 +284,7 @@ struct AppleSongsSheet: View {
             HStack(spacing: 14) {
                 Image(systemName: picked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 24))
-                    .foregroundStyle(picked ? themes.theme.bright : Color.white.opacity(0.35))
+                    .foregroundStyle(picked ? themes.theme.accent : AnyShapeStyle(Color.white.opacity(0.35)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title)
                         .font(.inter(17, .semibold)).tracking(-0.3)

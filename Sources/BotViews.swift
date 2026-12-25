@@ -39,7 +39,7 @@ struct InfoMessage: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 44)).foregroundStyle(themes.theme.cardIconColor)
+            Image(systemName: icon).font(.system(size: 44)).foregroundStyle(themes.theme.cardIconAccent)
             Text(text)
                 .font(.inter(17))
                 .multilineTextAlignment(.center)
@@ -234,10 +234,10 @@ struct AudioCard: View {
                 }
                 if saved {
                     Text("En tu biblioteca")
-                        .font(.inter(13, .semibold)).foregroundStyle(themes.theme.bright)
+                        .font(.inter(13, .semibold)).foregroundStyle(themes.theme.accent)
                 } else if busy {
                     Text("Descargando…")
-                        .font(.inter(13, .semibold)).foregroundStyle(themes.theme.bright)
+                        .font(.inter(13, .semibold)).foregroundStyle(themes.theme.accent)
                 }
             }
             Spacer(minLength: 0)

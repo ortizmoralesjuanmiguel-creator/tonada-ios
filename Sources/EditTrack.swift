@@ -82,7 +82,7 @@ struct EditTrackSheet: View {
                         Text("Guardar")
                             .font(.inter(18, .bold)).foregroundStyle(.black)
                             .frame(maxWidth: .infinity).frame(height: 56)
-                            .background(themes.theme.bright, in: Capsule())
+                            .background(themes.theme.accent, in: Capsule())
                     }
                     .buttonStyle(PressScaleStyle())
                     .padding(.top, 6)

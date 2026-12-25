@@ -262,7 +262,7 @@ struct SelectionBar: View {
                         Spacer()
                         Button("Cancelar") { selection.clear() }
                             .font(.inter(15, .semibold))
-                            .foregroundStyle(themes.theme.bright)
+                            .foregroundStyle(themes.theme.accent)
                     }
                     HStack(spacing: 10) {
                         actionButton("Editar", "pencil", themes.theme.bright, .black) { showFields = true }
@@ -350,7 +350,7 @@ struct BatchFieldsSheet: View {
                     Text("Aplicar a todas")
                         .font(.inter(17, .bold)).foregroundStyle(.black)
                         .frame(maxWidth: .infinity).frame(height: 52)
-                        .background(themes.theme.bright, in: Capsule())
+                        .background(themes.theme.accent, in: Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
                 .padding(.top, 8)
@@ -467,7 +467,7 @@ struct DuplicatesSheet: View {
                                     ForEach(g) { t in
                                         HStack {
                                             Image(systemName: t.id == keep.id ? "checkmark.circle.fill" : "xmark.circle")
-                                                .foregroundStyle(t.id == keep.id ? themes.theme.bright : Color.red)
+                                                .foregroundStyle(t.id == keep.id ? themes.theme.accent : AnyShapeStyle(Color.red))
                                             Text("\(t.format)" + (t.kbps.map { " · \($0) kbps" } ?? ""))
                                                 .font(.inter(14, .medium))
                                                 .foregroundStyle(Palette.secondaryText)
@@ -550,7 +550,7 @@ struct CoverFinderSheet: View {
                         .font(.inter(15, .medium)).foregroundStyle(.white)
                 }
                 if finished {
-                    Text("Listo.").font(.inter(17, .bold)).foregroundStyle(themes.theme.bright)
+                    Text("Listo.").font(.inter(17, .bold)).foregroundStyle(themes.theme.accent)
                 }
 
                 Button {
@@ -559,7 +559,7 @@ struct CoverFinderSheet: View {
                     Text(running ? "Buscando…" : (finished ? "Buscar otra vez" : "Empezar"))
                         .font(.inter(17, .bold)).foregroundStyle(.black)
                         .frame(maxWidth: .infinity).frame(height: 52)
-                        .background(running ? Color.white.opacity(0.35) : themes.theme.bright, in: Capsule())
+                        .background(running ? AnyShapeStyle(Color.white.opacity(0.35)) : themes.theme.accent, in: Capsule())
                 }
                 .disabled(running)
                 .buttonStyle(PressScaleStyle())
@@ -623,7 +623,7 @@ struct BackupSheet: View {
                     }
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity).frame(height: 52)
-                    .background(themes.theme.bright, in: Capsule())
+                    .background(themes.theme.accent, in: Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
 
@@ -640,7 +640,7 @@ struct BackupSheet: View {
 
                 if !message.isEmpty {
                     Text(message)
-                        .font(.inter(16, .semibold)).foregroundStyle(themes.theme.bright)
+                        .font(.inter(16, .semibold)).foregroundStyle(themes.theme.accent)
                 }
                 Spacer(minLength: 0)
             }
@@ -732,7 +732,7 @@ struct CoverSearchSheet: View {
                     Text("Buscar")
                         .font(.inter(18, .bold)).foregroundStyle(.black)
                         .frame(maxWidth: .infinity).frame(height: 52)
-                        .background(themes.theme.bright, in: Capsule())
+                        .background(themes.theme.accent, in: Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
 

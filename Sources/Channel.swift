@@ -186,7 +186,7 @@ struct ChannelRow: View {
                             .font(.system(size: 18, weight: .semibold))
                     }
                 }
-                .foregroundStyle(saved ? themes.theme.bright : .white)
+                .foregroundStyle(saved ? themes.theme.accent : AnyShapeStyle(Color.white))
                 .frame(width: 52, height: 52)
                 .background(Palette.chip, in: Circle())
             }

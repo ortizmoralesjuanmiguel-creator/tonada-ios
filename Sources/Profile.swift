@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 // MARK: - Perfil
 
@@ -8,6 +9,19 @@ struct ProfileView: View {
     let active: Bool
 
     @State private var shown: Double = 0
+    @State private var pickerItem: PhotosPickerItem? = nil
+    @State private var customAvatar: UIImage? = ProfileView.loadAvatar()
+
+    private static var avatarURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("profile-avatar.jpg")
+    }
+
+    private static func loadAvatar() -> UIImage? {
+        guard let d = try? Data(contentsOf: avatarURL) else { return nil }
+        return UIImage(data: d)
+    }
 
     private var name: String {
         let n = telegram.me?.name ?? ""
@@ -127,9 +141,6 @@ struct ProfileView: View {
 
     private var identityCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(telegram.me.map { "PERFIL USR#\($0.id)" } ?? "PERFIL SIN SESIÓN")
-                .font(.system(size: 14, design: .monospaced))
-                .foregroundStyle(Palette.secondaryText)
             HStack(spacing: 22) {
                 avatar
                 VStack(alignment: .leading, spacing: 6) {
@@ -156,7 +167,7 @@ struct ProfileView: View {
         .overlay(alignment: .trailing) {
             ZStack {
                 Color.black.opacity(0.25)
-                Text(String(repeating: "TARJETA DE \(name.uppercased()) · ", count: 4))
+                Text(name.uppercased())
                     .font(.system(size: 18, weight: .bold, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.4))
                     .lineLimit(1)
@@ -169,9 +180,28 @@ struct ProfileView: View {
         .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
     }
 
-    @ViewBuilder
     private var avatar: some View {
-        if let data = telegram.me?.photo, let img = UIImage(data: data) {
+        PhotosPicker(selection: $pickerItem, matching: .images) {
+            avatarImage
+        }
+        .buttonStyle(.plain)
+        .onChange(of: pickerItem) { item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let img = UIImage(data: data),
+                   let out = CoverWebSheet.square(img),
+                   (try? out.write(to: Self.avatarURL, options: .atomic)) != nil {
+                    customAvatar = UIImage(data: out)
+                }
+                pickerItem = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var avatarImage: some View {
+        if let img = customAvatar ?? telegram.me?.photo.flatMap({ UIImage(data: $0) }) {
             Image(uiImage: img)
                 .resizable().scaledToFill()
                 .frame(width: 92, height: 92)

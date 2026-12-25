@@ -66,7 +66,17 @@ enum ShareRenderer {
         ctx.draw(cg, in: CGRect(x: (CGFloat(w) - dw) / 2, y: (CGFloat(h) - dh) / 2, width: dw, height: dh))
         ctx.setFillColor(UIColor.black.withAlphaComponent(0.45).cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        return ctx.makeImage()
+        guard var img = ctx.makeImage() else { return nil }
+        // Se agranda de 2 en 2 veces: de golpe se veían los píxeles como cuadros; así queda un difuminado suave.
+        for _ in 0..<4 {
+            let nw = img.width * 2, nh = img.height * 2
+            guard let c2 = CGContext(data: nil, width: nw, height: nh, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo) else { break }
+            c2.interpolationQuality = .high
+            c2.draw(img, in: CGRect(x: 0, y: 0, width: nw, height: nh))
+            if let next = c2.makeImage() { img = next } else { break }
+        }
+        return img
     }
 
     static func layout(_ card: ShareCard, W: CGFloat) -> Layout {
@@ -611,7 +621,7 @@ struct ShareLyricsSheet: View {
             Capsule().fill(Color.white.opacity(0.12)).frame(height: 5)
                 .overlay(alignment: .leading) {
                     GeometryReader { g in
-                        Capsule().fill(themes.theme.bright)
+                        Capsule().fill(themes.theme.accent)
                             .frame(width: g.size.width * CGFloat(min(1, Double(model.wordCount) / Double(model.maxWords))))
                     }
                 }
@@ -635,7 +645,7 @@ struct ShareLyricsSheet: View {
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 16).padding(.vertical, 14)
-                                    .background(on ? themes.theme.bright : Color.white.opacity(0.07),
+                                    .background(on ? themes.theme.accent : AnyShapeStyle(Color.white.opacity(0.07)),
                                                 in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
                             .buttonStyle(PressScaleStyle(scale: 0.97))

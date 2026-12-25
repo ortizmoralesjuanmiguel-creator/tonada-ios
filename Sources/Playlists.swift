@@ -205,7 +205,7 @@ struct PlaylistsScreen: View {
                         }
                         .foregroundStyle(.black)
                         .padding(.horizontal, 18).frame(height: 54)
-                        .background(themes.theme.bright, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(themes.theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
                     .buttonStyle(PressScaleStyle())
 
@@ -307,7 +307,7 @@ struct PlaylistDetailScreen: View {
                                     }
                                     .foregroundStyle(.black)
                                     .frame(maxWidth: .infinity).frame(height: 50)
-                                    .background(themes.theme.bright, in: Capsule())
+                                    .background(themes.theme.accent, in: Capsule())
                                 }
                                 .buttonStyle(PressScaleStyle())
 
@@ -502,7 +502,7 @@ struct AppleMusicImportSheet: View {
                 case .ready:
                     if let s = importer.summary {
                         Text(s)
-                            .font(.inter(16, .semibold)).foregroundStyle(themes.theme.bright)
+                            .font(.inter(16, .semibold)).foregroundStyle(themes.theme.accent)
                     }
                     Text("Elige la playlist que quieres traer. Solo se pueden copiar las canciones que están descargadas en tu iPhone y sin protección.")
                         .font(.inter(15)).foregroundStyle(Palette.secondaryText)
@@ -529,7 +529,7 @@ struct AppleMusicImportSheet: View {
                                         Spacer()
                                         Image(systemName: "arrow.down.circle.fill")
                                             .font(.system(size: 26))
-                                            .foregroundStyle(themes.theme.bright)
+                                            .foregroundStyle(themes.theme.accent)
                                     }
                                     .padding(.horizontal, 16).frame(height: 66)
                                     .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

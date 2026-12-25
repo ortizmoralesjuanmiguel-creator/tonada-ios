@@ -339,7 +339,7 @@ struct EqualizerView: View {
                         }
                         .foregroundStyle(on ? Color.black : Color.white)
                         .padding(.horizontal, 16).frame(height: 44)
-                        .background(on ? themes.theme.bright : Color.white.opacity(0.1), in: Capsule())
+                        .background(on ? themes.theme.accent : AnyShapeStyle(Color.white.opacity(0.1)), in: Capsule())
                     }
                     .buttonStyle(PressScaleStyle(scale: 0.94))
                 }
@@ -347,7 +347,7 @@ struct EqualizerView: View {
                     Text("Personalizado")
                         .font(.inter(16, .semibold)).foregroundStyle(Color.black)
                         .padding(.horizontal, 16).frame(height: 44)
-                        .background(themes.theme.bright, in: Capsule())
+                        .background(themes.theme.accent, in: Capsule())
                 }
             }
         }

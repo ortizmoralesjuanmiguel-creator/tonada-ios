@@ -64,7 +64,7 @@ struct CoverWebSheet: View {
                     Text("Usar la imagen que se ve")
                         .font(.inter(17, .bold)).foregroundStyle(.black)
                         .frame(maxWidth: .infinity).frame(height: 50)
-                        .background(themes.theme.bright, in: Capsule())
+                        .background(themes.theme.accent, in: Capsule())
                 }
                 .buttonStyle(PressScaleStyle())
                 .padding(.horizontal, 22).padding(.bottom, 10)

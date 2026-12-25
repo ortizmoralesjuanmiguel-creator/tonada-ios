@@ -38,7 +38,17 @@ enum RepeatMode: Int {
 @MainActor
 final class PlayerService: ObservableObject {
     @Published private(set) var queue: [Track] = []
-    @Published private(set) var index: Int?
+    @Published private(set) var index: Int? {
+        didSet {
+            if let i = index, queue.indices.contains(i) {
+                let id = queue[i].id
+                if manualNext.remove(id) != nil { manualOrder.removeAll { $0.id == id } }
+            }
+        }
+    }
+    /// Canciones puestas a mano con "reproducir a continuación" que aún no han sonado.
+    private var manualNext: Set<UUID> = []
+    private var manualOrder: [Track] = []
     @Published private(set) var isPlaying = false
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
@@ -195,6 +205,8 @@ final class PlayerService: ObservableObject {
 
     func play(_ track: Track, in list: [Track]) {
         queue = list
+        manualNext = []
+        manualOrder = []
         index = list.firstIndex(of: track) ?? 0
         originalQueue = shuffle ? list : []
         if shuffle, let i = index {
@@ -218,6 +230,15 @@ final class PlayerService: ObservableObject {
             }
             originalQueue = []
         }
+        keepManualNext()
+    }
+
+    /// Las canciones puestas a mano siguen sonando justo después de la actual, cambie el modo que cambie.
+    private func keepManualNext() {
+        guard !manualOrder.isEmpty, let i = index, queue.indices.contains(i) else { return }
+        let head = Array(queue[...i])
+        let rest = Array(queue[(i + 1)...]).filter { !manualNext.contains($0.id) }
+        queue = head + manualOrder + rest
     }
 
     func cycleRepeat() {
@@ -239,7 +260,12 @@ final class PlayerService: ObservableObject {
     /// Pone la canción justo después de la que suena.
     func playNext(_ track: Track) {
         guard let i = index, current != nil else { play(track, in: [track]); return }
-        queue.insert(track, at: i + 1)
+        // Las que ya pusiste antes van primero: cada nueva se queda detrás de ellas, una tras otra.
+        var pos = i + 1
+        while pos < queue.count && manualNext.contains(queue[pos].id) { pos += 1 }
+        queue.insert(track, at: pos)
+        manualNext.insert(track.id)
+        manualOrder.append(track)
         if shuffle { originalQueue.append(track) }
     }
 

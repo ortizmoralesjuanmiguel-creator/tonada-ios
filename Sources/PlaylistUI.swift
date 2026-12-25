@@ -46,7 +46,7 @@ struct TrackPickerList: View {
                 } label: {
                     Text(allChosen ? "Quitar todas" : "Elegir todas")
                         .font(.inter(15, .semibold))
-                        .foregroundStyle(themes.theme.bright)
+                        .foregroundStyle(themes.theme.accent)
                 }
                 Spacer()
                 Text("\(selection.count) elegidas")
@@ -70,7 +70,7 @@ struct TrackPickerList: View {
                                 Spacer(minLength: 0)
                                 Image(systemName: selection.contains(t.id) ? "checkmark.circle.fill" : "circle")
                                     .font(.system(size: 26))
-                                    .foregroundStyle(selection.contains(t.id) ? themes.theme.bright : Palette.secondaryText)
+                                    .foregroundStyle(selection.contains(t.id) ? themes.theme.accent : AnyShapeStyle(Palette.secondaryText))
                             }
                             .contentShape(Rectangle())
                         }
@@ -114,7 +114,7 @@ struct PlaylistTracksSheet: View {
                     Text(selection.isEmpty ? "Elige canciones" : "Añadir \(selection.count)")
                         .font(.inter(17, .bold)).foregroundStyle(.black)
                         .frame(maxWidth: .infinity).frame(height: 52)
-                        .background(selection.isEmpty ? Color.white.opacity(0.35) : themes.theme.bright, in: Capsule())
+                        .background(selection.isEmpty ? AnyShapeStyle(Color.white.opacity(0.35)) : themes.theme.accent, in: Capsule())
                 }
                 .disabled(selection.isEmpty)
                 .buttonStyle(PressScaleStyle())
@@ -156,7 +156,7 @@ struct AddToPlaylistSheet: View {
                     }
                     .foregroundStyle(.black)
                     .padding(.horizontal, 18).frame(height: 54)
-                    .background(themes.theme.bright, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background(themes.theme.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .buttonStyle(PressScaleStyle())
 

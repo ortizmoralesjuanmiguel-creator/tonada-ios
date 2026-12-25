@@ -48,7 +48,10 @@ enum AppTheme: String, CaseIterable, Identifiable {
     case pink, wine, red, coral, orange, brown, gold,
          yellow, olive, lime, green, mint, teal, cyan,
          sky, blue, navy, indigo, violet, purple, magenta,
-         slate, black, oled, white
+         slate, black, white,
+         sunset, aurora, ocean, candy, lava, forest,
+         twilight, tropical, rosegold, galaxy,
+         oled
 
     var id: String { rawValue }
 
@@ -79,6 +82,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .magenta: return "Magenta"
         case .olive: return "Oliva"
         case .slate: return "Pizarra"
+        case .sunset: return "Atardecer"
+        case .aurora: return "Aurora"
+        case .ocean: return "Océano"
+        case .candy: return "Caramelo"
+        case .lava: return "Lava"
+        case .forest: return "Bosque"
+        case .twilight: return "Crepúsculo"
+        case .tropical: return "Tropical"
+        case .rosegold: return "Oro rosa"
+        case .galaxy: return "Galaxia"
         }
     }
 
@@ -109,6 +122,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .magenta: return (0.78, 0.10, 0.62)
         case .olive: return (0.40, 0.45, 0.14)
         case .slate: return (0.32, 0.40, 0.50)
+        case .sunset: return (0.95, 0.45, 0.20)
+        case .aurora: return (0.10, 0.68, 0.52)
+        case .ocean: return (0.10, 0.66, 0.86)
+        case .candy: return (0.95, 0.40, 0.70)
+        case .lava: return (0.95, 0.58, 0.10)
+        case .forest: return (0.45, 0.70, 0.20)
+        case .twilight: return (0.25, 0.45, 0.95)
+        case .tropical: return (0.15, 0.80, 0.60)
+        case .rosegold: return (0.95, 0.60, 0.50)
+        case .galaxy: return (0.35, 0.20, 0.75)
         }
     }
 
@@ -117,6 +140,43 @@ enum AppTheme: String, CaseIterable, Identifiable {
         let c = rgb
         return Color(red: c.0, green: c.1, blue: c.2)
     }
+
+    /// Segundo color del degradado en los temas de dos colores (nil en los demás).
+    var secondRGB: (Double, Double, Double)? {
+        switch self {
+        case .sunset: return (0.62, 0.14, 0.52)
+        case .aurora: return (0.42, 0.20, 0.78)
+        case .ocean: return (0.08, 0.20, 0.62)
+        case .candy: return (0.45, 0.25, 0.85)
+        case .lava: return (0.70, 0.08, 0.12)
+        case .forest: return (0.05, 0.30, 0.25)
+        case .twilight: return (0.50, 0.15, 0.65)
+        case .tropical: return (0.10, 0.40, 0.80)
+        case .rosegold: return (0.60, 0.25, 0.35)
+        case .galaxy: return (0.10, 0.10, 0.35)
+        default: return nil
+        }
+    }
+
+    var secondColor: Color? {
+        secondRGB.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+    }
+
+    private func mixed(_ c: (Double, Double, Double), _ k: Double) -> Color {
+        Color(red: c.0 * k + (1 - k), green: c.1 * k + (1 - k), blue: c.2 * k + (1 - k))
+    }
+
+    private func twoTone(_ k: Double, fallback: Color) -> AnyShapeStyle {
+        guard let second = secondRGB else { return AnyShapeStyle(fallback) }
+        return AnyShapeStyle(LinearGradient(colors: [mixed(rgb, k), mixed(second, k)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    /// Color de acento (botones, textos, estrellas): degradado claro entre los dos colores en los temas dobles.
+    var accent: AnyShapeStyle { twoTone(0.45, fallback: bright) }
+    /// Igual para los iconos de Inicio y Ajustes.
+    var iconAccent: AnyShapeStyle { twoTone(0.30, fallback: iconColor) }
+    var cardIconAccent: AnyShapeStyle { twoTone(0.30, fallback: cardIconColor) }
 
     /// Versión clara del color del tema, para botones y textos de acento (se leen bien sobre fondo oscuro).
     var bright: Color {
@@ -176,6 +236,11 @@ final class ThemeStore: ObservableObject {
         }
     }
 
+    /// Relleno de las estrellas: degradado en los temas de dos colores si se eligió "Color del tema".
+    var starFill: AnyShapeStyle {
+        starStyle == .theme ? theme.accent : AnyShapeStyle(starColor)
+    }
+
     @Published var theme: AppTheme {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "appTheme") }
     }
@@ -198,6 +263,17 @@ struct Backdrop: View {
         ZStack {
             Color.black
             if themes.theme != .oled {
+            if let second = themes.theme.secondColor {
+                LinearGradient(
+                    stops: [
+                        .init(color: themes.theme.color, location: 0),
+                        .init(color: second.opacity(0.85), location: 0.38),
+                        .init(color: second.opacity(0.25), location: 0.7),
+                        .init(color: Color.black, location: 1)
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            } else {
             LinearGradient(
                 stops: [
                     .init(color: themes.theme.color, location: 0),
@@ -207,6 +283,7 @@ struct Backdrop: View {
                 ],
                 startPoint: .top, endPoint: .bottom
             )
+            }
             }
         }
         .ignoresSafeArea()
