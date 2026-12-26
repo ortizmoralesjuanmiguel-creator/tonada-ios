@@ -522,37 +522,36 @@ struct TrackRow: View {
             rowContent
                 .offset(x: dragX)
                 .opacity(queuedFlash ? 0.25 : 1)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 16)
-                        .onChanged { v in
-                            guard !selection.active else { return }
-                            let w = v.translation.width
-                            guard abs(w) > abs(v.translation.height) * 1.5 else { return }
-                            swiping = true
-                            // Zona muerta de 28 pt: un deslizamiento corto no mueve nada.
-                            let moved = max(0, abs(w) - 28) * 0.8
-                            dragX = (w >= 0 ? 1 : -1) * min(moved, 100)
-                            let past = abs(dragX) >= armAt
-                            if past != crossed {
-                                crossed = past
-                                Haptics.tap(past ? .medium : .light)
-                            }
-                        }
-                        .onEnded { _ in
-                            // Solo cuenta si lo sueltas pasado el punto; si lo devuelves hacia el centro, no pasa nada.
-                            if dragX >= armAt {
-                                library.toggleFavorite(track)
-                            } else if dragX <= -armAt {
-                                // Va justo después de la que suena (al final de la cola nunca se oiría).
-                                player.playNext(track)
-                                showQueued()
-                            }
-                            crossed = false
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { dragX = 0 }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { swiping = false }
-                        }
-                )
         }
+        .background(
+            RowSwipe(
+                enabled: !selection.active,
+                onChanged: { w in
+                    swiping = true
+                    // Zona muerta de 28 pt: un deslizamiento corto no mueve nada.
+                    let moved = max(0, abs(w) - 28) * 0.8
+                    dragX = (w >= 0 ? 1 : -1) * min(moved, 100)
+                    let past = abs(dragX) >= armAt
+                    if past != crossed {
+                        crossed = past
+                        Haptics.tap(past ? .medium : .light)
+                    }
+                },
+                onEnded: {
+                    // Solo cuenta si lo sueltas pasado el punto; si lo devuelves hacia el centro, no pasa nada.
+                    if dragX >= armAt {
+                        library.toggleFavorite(track)
+                    } else if dragX <= -armAt {
+                        // Va justo después de la que suena (al final de la cola nunca se oiría).
+                        player.playNext(track)
+                        showQueued()
+                    }
+                    crossed = false
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { dragX = 0 }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { swiping = false }
+                }
+            )
+        )
         .overlay(alignment: .bottom) {
             if compact {
                 Rectangle()
@@ -654,6 +653,92 @@ struct TrackRow: View {
 }
 
 // MARK: - Pulsación larga que no bloquea el scroll
+
+/// Deslizar la fila hacia los lados con un reconocedor de UIKit: solo "empieza" si el movimiento es
+/// claramente horizontal, así que nunca compite con el scroll vertical.
+struct RowSwipe: UIViewRepresentable {
+    var enabled: Bool
+    var onChanged: (CGFloat) -> Void
+    var onEnded: () -> Void
+
+    func makeUIView(context: Context) -> Anchor {
+        let v = Anchor()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        v.coordinator = context.coordinator
+        context.coordinator.update(self)
+        return v
+    }
+
+    func updateUIView(_ uiView: Anchor, context: Context) { context.coordinator.update(self) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    static func dismantleUIView(_ uiView: Anchor, coordinator: Coordinator) { coordinator.detach() }
+
+    final class Anchor: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { coordinator?.attach(to: self) } else { coordinator?.detach() }
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var enabled = true
+        var onChanged: (CGFloat) -> Void = { _ in }
+        var onEnded: () -> Void = {}
+        private weak var anchor: UIView?
+        private var recognizer: UIPanGestureRecognizer?
+
+        func update(_ p: RowSwipe) {
+            enabled = p.enabled
+            onChanged = p.onChanged
+            onEnded = p.onEnded
+        }
+
+        func attach(to view: UIView) {
+            detach()
+            var p: UIView? = view.superview
+            while let s = p, !(s is UIScrollView) { p = s.superview }
+            guard let scroll = p else { return }
+            let r = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            r.cancelsTouchesInView = false
+            r.delaysTouchesBegan = false
+            r.delaysTouchesEnded = false
+            r.delegate = self
+            scroll.addGestureRecognizer(r)
+            anchor = view
+            recognizer = r
+        }
+
+        func detach() {
+            if let r = recognizer { r.view?.removeGestureRecognizer(r) }
+            recognizer = nil
+        }
+
+        @objc func handle(_ r: UIPanGestureRecognizer) {
+            guard let a = anchor else { return }
+            switch r.state {
+            case .changed:
+                onChanged(r.translation(in: a).x)
+            case .ended, .cancelled, .failed:
+                onEnded()
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard enabled, let pan = g as? UIPanGestureRecognizer, let a = anchor, a.window != nil else { return false }
+            let pt = pan.location(in: a)
+            let v = pan.velocity(in: a)
+            // Dentro de esta fila (sin el botón de los 3 puntos) y claramente horizontal.
+            return a.bounds.contains(pt) && pt.x < a.bounds.width - 52 && abs(v.x) > abs(v.y) * 1.8
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
 
 struct RowLongPress: UIViewRepresentable {
     var onBegan: () -> Void
