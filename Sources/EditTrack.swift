@@ -164,6 +164,27 @@ struct EditTrackSheet: View {
             lyrics.saveCustom(lyricsText, for: updated)
         }
         player.refresh(updated)
+        // Si entra a un álbum que ya existe, toma la carátula de ese álbum.
+        let newAlbum = album.trimmingCharacters(in: .whitespaces)
+        if newCover == nil, !newAlbum.isEmpty, newAlbum.folded != (track.album ?? "").folded {
+            let key = updated.primaryArtist.folded
+            let mates = library.tracks.filter {
+                $0.id != updated.id && ($0.album ?? "").folded == newAlbum.folded && $0.primaryArtist.folded == key
+            }
+            Task { @MainActor in
+                for t in mates {
+                    if let img = await ArtworkCache.shared.image(for: t, size: 900),
+                       let data = img.jpegData(compressionQuality: 0.92) {
+                        ArtworkCache.shared.setCustomCover(data, for: updated)
+                        if let u = library.update(updated.id, title: updated.title, artist: updated.artist,
+                                                  album: updated.album, year: updated.year, customCover: true) {
+                            player.refresh(u)
+                        }
+                        break
+                    }
+                }
+            }
+        }
         dismiss()
     }
 }

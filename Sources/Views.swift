@@ -1278,6 +1278,7 @@ struct NowPlayingView: View {
     @State private var tint: Color = Palette.glow
     @State private var mode: PlayerMode = .artwork
     @State private var dragY: CGFloat = 0
+    @State private var dragX: CGFloat = 0
     @State private var showShare = false
     @State private var showEQ = false
     @State private var showLyricSearch = false
@@ -1324,11 +1325,27 @@ struct NowPlayingView: View {
         .gesture(
             DragGesture(minimumDistance: 14, coordinateSpace: .global)
                 .onChanged { value in
+                    // Desde el borde izquierdo hacia la derecha: volver a la pestaña anterior.
+                    if value.startLocation.x < 32 && dragY == 0
+                        && value.translation.width > abs(value.translation.height) {
+                        dragX = max(0, value.translation.width)
+                        return
+                    }
+                    guard dragX == 0 else { return }
                     // Con letra o cola abiertas, solo se arrastra desde la parte de arriba.
                     guard mode == .artwork || value.startLocation.y < 180 else { return }
                     if value.translation.height > 0 { dragY = value.translation.height }
                 }
                 .onEnded { value in
+                    if dragX > 0 {
+                        if dragX > 110 || value.predictedEndTranslation.width > 320 {
+                            withAnimation(.easeOut(duration: 0.22)) { dragX = UIScreen.main.bounds.width }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { onClose() }
+                        } else {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragX = 0 }
+                        }
+                        return
+                    }
                     guard dragY > 0 else { return }
                     if dragY > 130 || value.predictedEndTranslation.height > 450 {
                         withAnimation(.easeOut(duration: 0.22)) { dragY = UIScreen.main.bounds.height }
@@ -1338,7 +1355,7 @@ struct NowPlayingView: View {
                     }
                 }
         )
-        .offset(y: dragY)
+        .offset(x: dragX, y: dragY)
         .sheet(isPresented: $showShare) {
             if let t = player.current { ShareLyricsSheet(track: t) }
         }
@@ -1840,9 +1857,11 @@ struct SettingsView: View {
                                 ProvidersView()
                             } label: {
                                 SettingsRow(icon: "paperplane.fill", title: "Proveedores de música",
-                                            subtitle: telegram.botUsername.isEmpty
-                                                ? "Ningún bot configurado"
-                                                : providers.label(ProviderStore.clean(telegram.botUsername)),
+                                            subtitle: providers.youtubeOn
+                                                ? providers.label(ProviderStore.youtubeID)
+                                                : (telegram.botUsername.isEmpty
+                                                    ? "Ningún bot configurado"
+                                                    : providers.label(ProviderStore.clean(telegram.botUsername))),
                                             chevron: true)
                             }
                             .buttonStyle(PressScaleStyle())
@@ -1890,7 +1909,7 @@ struct SettingsView: View {
                                 .padding(.bottom, 10)
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7),
                                       spacing: 12) {
-                                ForEach(AppTheme.allCases) { option in
+                                ForEach(AppTheme.allCases.filter { $0 != .navidad }) { option in
                                     Button {
                                         withAnimation(.easeInOut(duration: 0.3)) { themes.theme = option }
                                     } label: {
@@ -1912,6 +1931,33 @@ struct SettingsView: View {
                                     .buttonStyle(PressScaleStyle())
                                 }
                             }
+                            Button {
+                                Haptics.tap(.medium)
+                                withAnimation(.easeInOut(duration: 0.3)) { themes.theme = .navidad }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "snowflake")
+                                    Text("Navidad")
+                                    Spacer(minLength: 0)
+                                    if themes.theme == .navidad {
+                                        Image(systemName: "checkmark.circle.fill")
+                                    }
+                                }
+                                .font(.inter(17, .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .frame(height: 52)
+                                .background(
+                                    LinearGradient(colors: [AppTheme.navidad.color,
+                                                            AppTheme.navidad.secondColor ?? .green],
+                                                   startPoint: .leading, endPoint: .trailing),
+                                    in: Capsule()
+                                )
+                                .overlay(Capsule().stroke(Color.white.opacity(themes.theme == .navidad ? 0.9 : 0.25),
+                                                          lineWidth: themes.theme == .navidad ? 2 : 1))
+                            }
+                            .buttonStyle(PressScaleStyle())
+                            .padding(.top, 12)
                             Text(themes.theme.name)
                                 .font(.inter(15, .semibold))
                                 .foregroundStyle(Palette.secondaryText)
@@ -1993,7 +2039,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN Music 1.1.4")
+                                        subtitle: "JYVEN Music 1.1.5")
                         }
 
                         BottomSpacer()

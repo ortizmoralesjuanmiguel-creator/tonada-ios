@@ -1,5 +1,26 @@
 import SwiftUI
 
+/// Huella de una carátula: forma (8×8 en grises) y color medio. Con solo la forma, las carátulas claras y
+/// planas se confundían entre sí.
+struct CoverSig: Equatable {
+    var hash: UInt64
+    var r: Int, g: Int, b: Int
+
+    func similar(_ o: CoverSig) -> Bool {
+        (hash ^ o.hash).nonzeroBitCount <= 3 && abs(r - o.r) + abs(g - o.g) + abs(b - o.b) < 45
+    }
+
+    var text: String { "\(hash),\(r),\(g),\(b)" }
+
+    init(hash: UInt64, r: Int, g: Int, b: Int) { self.hash = hash; self.r = r; self.g = g; self.b = b }
+
+    init?(text: String) {
+        let p = text.split(separator: ",").map(String.init)
+        guard p.count == 4, let h = UInt64(p[0]), let r = Int(p[1]), let g = Int(p[2]), let b = Int(p[3]) else { return nil }
+        self.init(hash: h, r: r, g: g, b: b)
+    }
+}
+
 /// Huella pequeña de la carátula de cada canción. Sirve para juntar las canciones que tienen
 /// la misma carátula aunque no tengan nombre de álbum (como hace Apple Music con los álbumes).
 @MainActor
@@ -8,17 +29,17 @@ final class CoverSignatures: ObservableObject {
 
     /// Sube cuando hay huellas nuevas, para que las listas se vuelvan a ordenar.
     @Published private(set) var version = 0
-    private(set) var sig: [UUID: UInt64] = [:]
+    private(set) var sig: [UUID: CoverSig] = [:]
     private var none: Set<UUID> = []
     private var running = false
     var isRunning: Bool { running }
-    private let key = "coverSigs"
+    private let key = "coverSigs3"
 
     init() {
         let saved = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
         for (k, v) in saved {
             guard let id = UUID(uuidString: k) else { continue }
-            if v == "-" { none.insert(id) } else if let n = UInt64(v) { sig[id] = n }
+            if let n = CoverSig(text: v) { sig[id] = n }
         }
         NotificationCenter.default.addObserver(forName: .coverUpdated, object: nil, queue: .main) { [weak self] note in
             guard let s = note.object as? String, let id = UUID(uuidString: s) else { return }
@@ -33,8 +54,7 @@ final class CoverSignatures: ObservableObject {
 
     private func save() {
         var out: [String: String] = [:]
-        for (id, n) in sig { out[id.uuidString] = String(n) }
-        for id in none { out[id.uuidString] = "-" }
+        for (id, n) in sig { out[id.uuidString] = n.text }
         UserDefaults.standard.set(out, forKey: key)
     }
 
@@ -50,8 +70,8 @@ final class CoverSignatures: ObservableObject {
             while start < todo.count {
                 let chunk = Array(todo[start..<min(start + 6, todo.count)])
                 start += 6
-                var results: [(UUID, UInt64?)] = []
-                await withTaskGroup(of: (UUID, UInt64?).self) { group in
+                var results: [(UUID, CoverSig?)] = []
+                await withTaskGroup(of: (UUID, CoverSig?).self) { group in
                     for t in chunk {
                         group.addTask {
                             guard let img = await ArtworkCache.shared.localImage(for: t, maxPixel: 64) else {
@@ -76,8 +96,8 @@ final class CoverSignatures: ObservableObject {
         }
     }
 
-    /// Huella de 64 bits: la imagen en 8×8 grises, cada punto más claro o más oscuro que el promedio.
-    nonisolated static func hash(_ image: UIImage) -> UInt64? {
+    /// Forma de la imagen (8×8 grises, cada punto más claro o más oscuro que el promedio) y su color medio.
+    nonisolated static func hash(_ image: UIImage) -> CoverSig? {
         guard let cg = image.cgImage else { return nil }
         var px = [UInt8](repeating: 0, count: 64)
         var ok = false
@@ -93,7 +113,21 @@ final class CoverSignatures: ObservableObject {
         let avg = px.reduce(0) { $0 + Int($1) } / 64
         var h: UInt64 = 0
         for (i, v) in px.enumerated() where Int(v) >= avg { h |= (1 as UInt64) << UInt64(i) }
-        return h
+
+        var rgb = [UInt8](repeating: 0, count: 8 * 8 * 4)
+        var okColor = false
+        rgb.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: 8, height: 8, bitsPerComponent: 8,
+                                      bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+            okColor = true
+        }
+        guard okColor else { return nil }
+        var r = 0, g = 0, b = 0
+        for i in 0..<64 { r += Int(rgb[i * 4]); g += Int(rgb[i * 4 + 1]); b += Int(rgb[i * 4 + 2]) }
+        return CoverSig(hash: h, r: r / 64, g: g / 64, b: b / 64)
     }
 
     private func norm(_ s: String?) -> String {
@@ -130,8 +164,7 @@ final class CoverSignatures: ObservableObject {
                     var same = false
                     if !albums[i].isEmpty && albums[i] == albums[j] {
                         same = true
-                    } else if let a = sig[ts[i].id], let b = sig[ts[j].id],
-                              (a ^ b).nonzeroBitCount <= 4 {
+                    } else if let a = sig[ts[i].id], let b = sig[ts[j].id], a.similar(b) {
                         // Misma carátula = mismo álbum, aunque el nombre del álbum sea distinto.
                         same = true
                     }

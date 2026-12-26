@@ -129,7 +129,11 @@ final class SearchModel: ObservableObject {
         defer { loading = false }
         guard let page = await telegram.inlineResults(query: query, offset: offset) else { return }
         if offset.isEmpty {
-            pages[query] = page
+            // Sin resultados repetidos: dos filas con el mismo identificador dejaban la lista en blanco.
+            var seen = Set<String>()
+            var clean = page
+            clean.items = page.items.filter { seen.insert($0.id).inserted }
+            pages[query] = clean
         } else if var current = pages[query] {
             let known = Set(current.items.map { $0.id })
             current.items += page.items.filter { !known.contains($0.id) }
@@ -225,7 +229,9 @@ struct SearchView: View {
     }
 
     var body: some View {
-        if telegram.activeIsChannel {
+        if providers.youtubeOn {
+            YouTubeSearchView()
+        } else if telegram.activeIsChannel {
             ChannelView()
         } else {
             searchBody
@@ -408,10 +414,11 @@ struct SearchView: View {
                 Text("No encontré resultados.")
                     .font(.inter(17)).foregroundStyle(Palette.secondaryText)
             }
-            ForEach(page.items) { item in
+            ForEach(Array(page.items.enumerated()), id: \.element.id) { index, item in
                 InlineRow(item: item)
                     .onAppear {
-                        if item.id == page.items.last?.id {
+                        // Se piden más resultados un poco antes del final, para no llegar al fondo y quedarse esperando.
+                        if index >= page.items.count - 4 {
                             Task { await model.loadMore(telegram: telegram) }
                         }
                     }

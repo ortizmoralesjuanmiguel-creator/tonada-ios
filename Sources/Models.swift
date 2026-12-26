@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import AVFoundation
 import TDLibKit
@@ -158,7 +159,7 @@ final class LibraryStore: ObservableObject {
 
     /// Canciones del mismo artista principal con la misma carátula pasan a tener el mismo álbum
     /// (el nombre más repetido entre ellas; si ninguna tiene nombre, no se inventa uno).
-    func unifyByCover(_ sig: [UUID: UInt64]) {
+    func unifyByCover(_ sig: [UUID: CoverSig]) {
         func clean(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         var byArtist: [String: [Int]] = [:]
         for (i, t) in tracks.enumerated() where sig[t.id] != nil {
@@ -178,7 +179,7 @@ final class LibraryStore: ObservableObject {
                 guard let a = sig[tracks[idx[p]].id] else { continue }
                 for q in (p + 1)..<n {
                     guard let b = sig[tracks[idx[q]].id] else { continue }
-                    if (a ^ b).nonzeroBitCount <= 4 { parent[find(p)] = find(q) }
+                    if a.similar(b) { parent[find(p)] = find(q) }
                 }
             }
             var clusters: [Int: [Int]] = [:]
@@ -631,8 +632,36 @@ final class ProviderStore: ObservableObject {
     @Published private(set) var aliases: [String: String] =
         UserDefaults.standard.dictionary(forKey: "providerAliases") as? [String: String] ?? [:]
 
+    /// Identificador del proveedor integrado de YouTube (viene con la app y no se puede borrar).
+    static let youtubeID = "__youtube__"
+
+    /// Si el proveedor activo es YouTube en vez de un bot o canal de Telegram.
+    @Published private(set) var youtubeOn: Bool = UserDefaults.standard.bool(forKey: "youtubeOn")
+
+    func isYouTube(_ name: String) -> Bool { name == Self.youtubeID }
+
+    func useYouTube() {
+        youtubeOn = true
+        UserDefaults.standard.set(true, forKey: "youtubeOn")
+    }
+
+    func useTelegram() {
+        guard youtubeOn else { return }
+        youtubeOn = false
+        UserDefaults.standard.set(false, forKey: "youtubeOn")
+    }
+
     /// El nombre que se muestra: el que le pusiste, o su @usuario.
-    func label(_ name: String) -> String { aliases[name] ?? ("@" + name) }
+    func label(_ name: String) -> String {
+        if name == Self.youtubeID { return aliases[name] ?? "YouTube" }
+        return aliases[name] ?? ("@" + name)
+    }
+
+    /// Cambia el orden de la lista (arrastrando).
+    func move(from: IndexSet, to: Int) {
+        usernames.move(fromOffsets: from, toOffset: to)
+        persist()
+    }
 
     /// Cambia el nombre que se muestra. Vacío = volver al @usuario.
     func rename(_ name: String, to newName: String) {
@@ -645,6 +674,7 @@ final class ProviderStore: ObservableObject {
         var list = UserDefaults.standard.stringArray(forKey: "botProviders") ?? []
         let active = Self.clean(activeBot)
         if !active.isEmpty, !list.contains(active) { list.insert(active, at: 0) }
+        if !list.contains(Self.youtubeID) { list.append(Self.youtubeID) }
         usernames = list
     }
 
@@ -669,6 +699,7 @@ final class ProviderStore: ObservableObject {
     }
 
     func remove(_ name: String) {
+        guard name != Self.youtubeID else { return }
         usernames.removeAll { $0 == name }
         aliases.removeValue(forKey: name)
         UserDefaults.standard.set(aliases, forKey: "providerAliases")

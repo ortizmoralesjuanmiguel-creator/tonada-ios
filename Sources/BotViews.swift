@@ -302,6 +302,7 @@ struct ProvidersView: View {
     @State private var field = ""
     @State private var renaming: String?
     @State private var renameText = ""
+    @State private var showOrder = false
 
     private var active: String { ProviderStore.clean(telegram.botUsername) }
 
@@ -317,14 +318,25 @@ struct ProvidersView: View {
                     Text("Puedes añadir bots de música o canales de Telegram. Con un canal verás todas sus canciones sin buscar nada.")
                         .font(.inter(17)).foregroundStyle(Palette.secondaryText).lineSpacing(3)
 
-                    Text("Proveedor activo")
-                        .font(.inter(20, .bold)).tracking(-0.5).foregroundStyle(.white)
-                        .padding(.top, 8)
-
-                    if providers.usernames.isEmpty {
-                        Text("Todavía no has añadido ningún bot ni canal.")
-                            .font(.inter(16)).foregroundStyle(Palette.secondaryText)
+                    HStack {
+                        Text("Proveedor activo")
+                            .font(.inter(20, .bold)).tracking(-0.5).foregroundStyle(.white)
+                        Spacer()
+                        if providers.usernames.count > 1 {
+                            Button { showOrder = true } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.up.arrow.down")
+                                    Text("Ordenar")
+                                }
+                                .font(.inter(15, .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14).frame(height: 38)
+                                .background(Palette.chip, in: Capsule())
+                            }
+                            .buttonStyle(PressScaleStyle())
+                        }
                     }
+                    .padding(.top, 8)
 
                     ForEach(providers.usernames, id: \.self) { name in
                         providerRow(name)
@@ -363,6 +375,7 @@ struct ProvidersView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .sheet(isPresented: $showOrder) { ProviderOrderSheet().environmentObject(providers) }
         .alert("Cambiar nombre", isPresented: Binding(get: { renaming != nil },
                                                       set: { if !$0 { renaming = nil } })) {
             TextField("Nombre", text: $renameText)
@@ -381,16 +394,22 @@ struct ProvidersView: View {
     }
 
     private func providerRow(_ name: String) -> some View {
-        let isActive = name == active
+        let isYT = providers.isYouTube(name)
+        let isActive = isYT ? providers.youtubeOn : (!providers.youtubeOn && name == active)
         return HStack(spacing: 16) {
             Button {
-                telegram.setBot(name)
+                if isYT {
+                    providers.useYouTube()
+                } else {
+                    providers.useTelegram()
+                    telegram.setBot(name)
+                }
                 dismiss()   // al elegir un bot o canal, vuelve atrás solo
             } label: {
                 HStack(spacing: 16) {
                     ZStack {
                         Circle().fill(isActive ? Color.white : Palette.chip)
-                        Image(systemName: isActive ? "checkmark" : (telegram.channelNames.contains(name) ? "megaphone.fill" : "cloud"))
+                        Image(systemName: isActive ? "checkmark" : (isYT ? "play.rectangle.fill" : (telegram.channelNames.contains(name) ? "megaphone.fill" : "cloud")))
                             .font(.system(size: 22, weight: .semibold))
                             .foregroundStyle(isActive ? Color.black : Color.white)
                     }
@@ -400,8 +419,8 @@ struct ProvidersView: View {
                         Text(providers.label(name))
                             .font(.inter(20, .semibold)).tracking(-0.5)
                             .foregroundStyle(.white).lineLimit(1)
-                        Text((providers.aliases[name] != nil ? "@" + name + " · " : "")
-                             + (telegram.channelNames.contains(name) ? "Canal · " : "")
+                        Text((providers.aliases[name] != nil && !isYT ? "@" + name + " · " : "")
+                             + (isYT ? "Descargas de YouTube · " : (telegram.channelNames.contains(name) ? "Canal · " : ""))
                              + (isActive ? "Activo" : "Toca para usar"))
                             .font(.inter(15, .medium))
                             .foregroundStyle(Palette.secondaryText)
@@ -423,16 +442,23 @@ struct ProvidersView: View {
             }
             .buttonStyle(PressScaleStyle())
 
-            Button {
-                providers.remove(name)
-                if isActive { telegram.setBot(providers.usernames.first ?? "") }
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 18))
-                    .foregroundStyle(Palette.secondaryText)
-                    .frame(width: 40, height: 40)
+            if isYT {
+                Color.clear.frame(width: 40, height: 40)
+            } else {
+                Button {
+                    providers.remove(name)
+                    if isActive {
+                        let first = providers.usernames.first { !providers.isYouTube($0) } ?? ""
+                        telegram.setBot(first)
+                    }
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 18))
+                        .foregroundStyle(Palette.secondaryText)
+                        .frame(width: 40, height: 40)
+                }
+                .buttonStyle(PressScaleStyle())
             }
-            .buttonStyle(PressScaleStyle())
         }
         .padding(.horizontal, 14).padding(.vertical, 14)
         .background(isActive ? Color.white.opacity(0.12) : Palette.field,
@@ -441,8 +467,41 @@ struct ProvidersView: View {
 
     private func addProvider() {
         if let name = providers.add(field) {
+            providers.useTelegram()
             telegram.setBot(name)
             field = ""
         }
+    }
+}
+
+
+// MARK: - Ordenar proveedores
+
+struct ProviderOrderSheet: View {
+    @EnvironmentObject var providers: ProviderStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(providers.usernames, id: \.self) { name in
+                    HStack(spacing: 12) {
+                        Image(systemName: providers.isYouTube(name) ? "play.rectangle.fill" : "cloud")
+                            .foregroundStyle(.secondary)
+                        Text(providers.label(name)).lineLimit(1)
+                    }
+                }
+                .onMove { providers.move(from: $0, to: $1) }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Ordenar proveedores")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Listo") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

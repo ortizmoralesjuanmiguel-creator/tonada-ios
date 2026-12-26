@@ -51,7 +51,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
          slate, black, white,
          sunset, aurora, ocean, candy, lava, forest,
          twilight, tropical, rosegold, galaxy,
-         oled
+         oled, navidad
 
     var id: String { rawValue }
 
@@ -86,6 +86,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .aurora: return "Aurora"
         case .ocean: return "Océano"
         case .candy: return "Caramelo"
+        case .navidad: return "Navidad"
         case .lava: return "Lava"
         case .forest: return "Bosque"
         case .twilight: return "Crepúsculo"
@@ -126,6 +127,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .aurora: return (0.10, 0.68, 0.52)
         case .ocean: return (0.10, 0.66, 0.86)
         case .candy: return (0.95, 0.40, 0.70)
+        case .navidad: return (0.84, 0.10, 0.14)
         case .lava: return (0.95, 0.58, 0.10)
         case .forest: return (0.45, 0.70, 0.20)
         case .twilight: return (0.25, 0.45, 0.95)
@@ -148,6 +150,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .aurora: return (0.42, 0.20, 0.78)
         case .ocean: return (0.08, 0.20, 0.62)
         case .candy: return (0.45, 0.25, 0.85)
+        case .navidad: return (0.05, 0.42, 0.22)
         case .lava: return (0.70, 0.08, 0.12)
         case .forest: return (0.05, 0.30, 0.25)
         case .twilight: return (0.50, 0.15, 0.65)
@@ -299,6 +302,7 @@ struct Backdrop: View {
                     solidLayer
                     StarField(tint: themes.theme.bright, tint2: themes.theme.brightSecond)
                 }
+                if themes.theme == .navidad { SnowField() }
             }
         }
         .ignoresSafeArea()
@@ -340,6 +344,33 @@ struct Backdrop: View {
         } else {
             themes.theme.color.opacity(0.85)
         }
+    }
+}
+
+/// Nieve para el tema de Navidad: copos pequeños de distintos tamaños, siempre en las mismas posiciones.
+struct SnowField: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let cell: CGFloat = 34
+            let cols = Int(size.width / cell) + 2
+            let rows = Int(size.height / cell) + 2
+            func rnd(_ seed: Double, _ k: Double) -> CGFloat {
+                CGFloat(abs(sin(seed * k) * 43758.5453).truncatingRemainder(dividingBy: 1))
+            }
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let seed = Double(r * 233 + c * 509 + 5)
+                    if rnd(seed, 51.7) < 0.3 { continue }
+                    let x = (CGFloat(c) + rnd(seed, 12.9898)) * cell
+                    let y = (CGFloat(r) + rnd(seed, 78.233)) * cell
+                    let k = rnd(seed, 39.346)
+                    let radius = 1.1 + 2.6 * k * k
+                    let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                    ctx.fill(Path(ellipseIn: rect), with: .color(Color.white.opacity(0.35 + 0.45 * Double(k))))
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
