@@ -50,7 +50,13 @@ final class PlayerService: ObservableObject {
     private var manualNext: Set<UUID> = []
     private var manualOrder: [Track] = []
     @Published private(set) var isPlaying = false
-    @Published private(set) var currentTime: Double = 0
+    /// El tiempo va en su propio objeto: así solo se redibuja la barra de progreso (y la letra),
+    /// y no el resto de pantallas ni los menús, que parpadeaban con cada segundo.
+    let clock = PlayerClock()
+    private(set) var currentTime: Double {
+        get { clock.currentTime }
+        set { clock.currentTime = newValue }
+    }
     @Published private(set) var duration: Double = 0
 
     @Published var repeatMode: RepeatMode {
@@ -209,8 +215,11 @@ final class PlayerService: ObservableObject {
         manualOrder = []
         index = list.firstIndex(of: track) ?? 0
         originalQueue = shuffle ? list : []
-        if shuffle, let i = index {
-            queue = Array(list[...i]) + Array(list[(i + 1)...]).shuffled()
+        if shuffle {
+            // La canción elegida va primero y TODAS las demás se mezclan (antes las que estaban
+            // por encima quedaban en orden y reaparecían al llegar al final de la cola).
+            queue = [track] + list.filter { $0.id != track.id }.shuffled()
+            index = 0
         }
         startCurrent()
     }
@@ -221,7 +230,9 @@ final class PlayerService: ObservableObject {
         guard let i = index, queue.indices.contains(i) else { return }
         if on {
             originalQueue = queue
-            queue = Array(queue[...i]) + Array(queue[(i + 1)...]).shuffled()
+            let cur = queue[i]
+            queue = [cur] + queue.filter { $0.id != cur.id }.shuffled()
+            index = 0
         } else {
             let cur = queue[i]
             if !originalQueue.isEmpty {
@@ -703,4 +714,11 @@ final class PlayerService: ObservableObject {
             return .success
         }
     }
+}
+
+
+/// Posición de la canción. Se actualiza varias veces por segundo.
+@MainActor
+final class PlayerClock: ObservableObject {
+    @Published var currentTime: Double = 0
 }

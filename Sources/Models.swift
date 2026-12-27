@@ -94,6 +94,8 @@ struct Track: Identifiable, Codable, Equatable {
     var year: Int?
     var albumChecked: Bool?
     var customCover: Bool?
+    /// El usuario le quitó el álbum a propósito: no se le vuelve a poner solo.
+    var noAlbum: Bool?
 
     var url: URL { Storage.musicDir.appendingPathComponent(fileName) }
     var coverURL: URL { Storage.coversDir.appendingPathComponent(id.uuidString + ".jpg") }
@@ -122,6 +124,21 @@ final class LibraryStore: ObservableObject {
         if let data = try? JSONEncoder().encode(tracks) {
             try? data.write(to: Storage.libraryFile, options: .atomic)
         }
+    }
+
+    /// Quita el álbum a las canciones de esos álbumes (las canciones se quedan en la biblioteca).
+    func removeAlbums(keys: Set<String>) {
+        var changed = false
+        for i in tracks.indices {
+            if let k = tracks[i].albumKey, keys.contains(k) {
+                tracks[i].album = nil
+                tracks[i].year = nil
+                tracks[i].albumChecked = true
+                tracks[i].noAlbum = true
+                changed = true
+            }
+        }
+        if changed { save() }
     }
 
     /// Álbumes agrupados a partir de las etiquetas de cada canción.
@@ -162,7 +179,7 @@ final class LibraryStore: ObservableObject {
     func unifyByCover(_ sig: [UUID: CoverSig]) {
         func clean(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         var byArtist: [String: [Int]] = [:]
-        for (i, t) in tracks.enumerated() where sig[t.id] != nil {
+        for (i, t) in tracks.enumerated() where sig[t.id] != nil && t.noAlbum != true {
             byArtist[t.primaryArtist.trimmingCharacters(in: .whitespaces).folded, default: []].append(i)
         }
         var changed = false
@@ -399,6 +416,7 @@ final class LibraryStore: ObservableObject {
         tracks[i].album = (album?.isEmpty ?? true) ? nil : album
         tracks[i].year = year
         tracks[i].albumChecked = true
+        if !(album?.isEmpty ?? true) { tracks[i].noAlbum = nil }
         if customCover { tracks[i].customCover = true }
         save()
         return tracks[i]

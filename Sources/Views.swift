@@ -200,8 +200,11 @@ struct HomeView: View {
 
     private var sort: HomeSort { HomeSort(rawValue: sortRaw) ?? .recent }
 
+    /// Al buscar, siempre va por orden alfabético de canciones, sea cual sea el orden elegido.
+    private var effectiveSort: HomeSort { q.isEmpty ? sort : .title }
+
     private func sorted(_ list: [Track]) -> [Track] {
-        switch sort {
+        switch effectiveSort {
         case .recent:
             return list.sorted { $0.addedAt > $1.addedAt }
         case .title:
@@ -221,10 +224,10 @@ struct HomeView: View {
     }
 
     /// Orden alfabético (por título o por artista): se agrupa por letra.
-    private var grouped: Bool { sort == .title || sort == .artist }
+    private var grouped: Bool { effectiveSort == .title || effectiveSort == .artist }
 
     private func letter(for t: Track) -> String {
-        let raw = sort == .artist ? t.artist : t.title
+        let raw = effectiveSort == .artist ? t.artist : t.title
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
             .uppercased()
@@ -309,21 +312,12 @@ struct HomeView: View {
                             .buttonStyle(PressScaleStyle())
                             .padding(.bottom, 18)
 
-                            Button {
+                            GlowShuffleButton {
                                 guard let first = library.tracks.randomElement() else { return }
                                 Haptics.tap(.medium)
                                 if !player.shuffle { player.setShuffle(true) }
                                 player.play(first, in: library.tracks)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "shuffle")
-                                    Text("Aleatorio").font(.inter(16, .bold))
-                                }
-                                .foregroundStyle(.black)
-                                .frame(maxWidth: .infinity).frame(height: 46)
-                                .background(themes.theme.accent, in: Capsule())
                             }
-                            .buttonStyle(PressScaleStyle())
                             .padding(.bottom, 18)
 
                             Menu {
@@ -389,6 +383,45 @@ struct HomeView: View {
             }
         }
         }
+    }
+}
+
+/// Al pulsarlo, el botón crece, se aclara y brilla un momento.
+struct GlowPressStyle: ButtonStyle {
+    let color: Color
+    let pulse: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isPressed || pulse
+        return configuration.label
+            .scaleEffect(on ? 1.07 : 1)
+            .brightness(on ? 0.14 : 0)
+            .shadow(color: color.opacity(on ? 0.85 : 0), radius: on ? 26 : 0)
+            .shadow(color: color.opacity(on ? 0.6 : 0), radius: on ? 10 : 0)
+            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: on)
+    }
+}
+
+struct GlowShuffleButton: View {
+    @EnvironmentObject var themes: ThemeStore
+    let action: () -> Void
+    @State private var pulse = false
+
+    var body: some View {
+        Button {
+            action()
+            pulse = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { pulse = false }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "shuffle")
+                Text("Aleatorio").font(.inter(16, .bold))
+            }
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity).frame(height: 46)
+            .background(themes.theme.accent, in: Capsule())
+        }
+        .buttonStyle(GlowPressStyle(color: themes.theme.bright, pulse: pulse))
     }
 }
 
@@ -1415,7 +1448,6 @@ struct NowPlayingView: View {
     private func content(track: Track, size: CGSize) -> some View {
         let side = max(120, min(size.width - 46, size.height * 0.46))
         let isFavorite = library.tracks.first { $0.id == track.id }?.isFavorite ?? false
-        let shown = scrubbing ? scrubValue : player.currentTime
         let total = max(player.duration, 1)
 
         return VStack(spacing: 0) {
@@ -1494,34 +1526,9 @@ struct NowPlayingView: View {
                 Spacer(minLength: 18)
             }
 
-            VStack(spacing: 2) {
-                ThinBar(
-                    value: shown / total,
-                    onChange: { f in
-                        if !scrubbing { scrubValue = player.currentTime }
-                        scrubbing = true
-                        scrubValue = f * total
-                    },
-                    onEnd: { f in
-                        scrubValue = f * total
-                        player.seek(to: scrubValue)
-                        // Dejamos un instante para que el reproductor llegue a la nueva posición.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrubbing = false }
-                    },
-                    onDragging: { on in
-                        withAnimation(.easeOut(duration: 0.2)) { barActive = on }
-                    }
-                )
-                HStack {
-                    Text(formatTime(shown))
-                    Spacer()
-                    Text("−" + formatTime(max(0, total - shown)))
-                }
-                .font(.inter(14, barActive ? .bold : .medium))
-                .foregroundStyle(barActive ? Color.white : muted)
-                .scaleEffect(barActive ? 1.06 : 1, anchor: .center)
-            }
-            .padding(.horizontal, 23)
+            NowPlayingProgress(clock: player.clock, player: player, total: total, muted: muted,
+                               scrubbing: $scrubbing, scrubValue: $scrubValue, barActive: $barActive)
+                .padding(.horizontal, 23)
 
             Spacer(minLength: 14)
 
@@ -1590,13 +1597,56 @@ struct NowPlayingView: View {
     }
 }
 
+/// Barra de progreso y tiempos: es lo único que se redibuja con cada tick de la canción.
+struct NowPlayingProgress: View {
+    @ObservedObject var clock: PlayerClock
+    let player: PlayerService
+    let total: Double
+    let muted: Color
+    @Binding var scrubbing: Bool
+    @Binding var scrubValue: Double
+    @Binding var barActive: Bool
+
+    var body: some View {
+        let shown = scrubbing ? scrubValue : clock.currentTime
+        VStack(spacing: 2) {
+            ThinBar(
+                value: shown / total,
+                onChange: { f in
+                    if !scrubbing { scrubValue = clock.currentTime }
+                    scrubbing = true
+                    scrubValue = f * total
+                },
+                onEnd: { f in
+                    scrubValue = f * total
+                    player.seek(to: scrubValue)
+                    // Dejamos un instante para que el reproductor llegue a la nueva posición.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { scrubbing = false }
+                },
+                onDragging: { on in
+                    withAnimation(.easeOut(duration: 0.2)) { barActive = on }
+                }
+            )
+            HStack {
+                Text(formatTime(shown))
+                Spacer()
+                Text("−" + formatTime(max(0, total - shown)))
+            }
+            .font(.inter(14, barActive ? .bold : .medium))
+            .foregroundStyle(barActive ? Color.white : muted)
+            .scaleEffect(barActive ? 1.06 : 1, anchor: .center)
+        }
+    }
+}
+
 struct LyricsPanel: View {
     @AppStorage("lyricsSize") private var size = 32.0
     @EnvironmentObject var player: PlayerService
+    @EnvironmentObject var clock: PlayerClock
     @ObservedObject var lyrics: LyricsStore
 
     private var currentIndex: Int? {
-        lyrics.lines.lastIndex(where: { $0.time <= player.currentTime + 0.25 })
+        lyrics.lines.lastIndex(where: { $0.time <= clock.currentTime + 0.25 })
     }
 
     var body: some View {
@@ -2039,7 +2089,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN Music 1.1.5")
+                                        subtitle: "JYVEN Music 1.1.6")
                         }
 
                         BottomSpacer()

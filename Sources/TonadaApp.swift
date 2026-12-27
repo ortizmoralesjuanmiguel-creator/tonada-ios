@@ -26,6 +26,7 @@ struct TonadaApp: App {
                 .environmentObject(telegram)
                 .environmentObject(library)
                 .environmentObject(player)
+                .environmentObject(player.clock)
                 .environmentObject(playlists)
                 .environmentObject(lyrics)
                 .environmentObject(searchModel)

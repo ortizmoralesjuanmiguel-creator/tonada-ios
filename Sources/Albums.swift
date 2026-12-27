@@ -5,6 +5,9 @@ import SwiftUI
 struct AlbumsScreen: View {
     @EnvironmentObject var library: LibraryStore
     @State private var query = ""
+    @State private var selecting = false
+    @State private var picked: Set<String> = []
+    @State private var confirm = false
 
     private var shown: [Album] {
         let q = query.trimmingCharacters(in: .whitespaces).folded
@@ -36,19 +39,18 @@ struct AlbumsScreen: View {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())],
                               spacing: 22) {
                         ForEach(shown) { album in
-                            NavigationLink(value: LibraryDest.album(album.key)) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ArtworkView(track: album.tracks.first, size: side, radius: 22)
-                                    Text(album.title)
-                                        .font(.inter(17, .semibold)).tracking(-0.4)
-                                        .foregroundStyle(.white).lineLimit(1)
-                                    Text(album.artist)
-                                        .font(.inter(15, .medium))
-                                        .foregroundStyle(Palette.secondaryText).lineLimit(1)
+                            if selecting {
+                                Button {
+                                    if picked.contains(album.key) { picked.remove(album.key) }
+                                    else { picked.insert(album.key) }
+                                } label: { card(album, side: side, checked: picked.contains(album.key)) }
+                                    .buttonStyle(PressScaleStyle())
+                            } else {
+                                NavigationLink(value: LibraryDest.album(album.key)) {
+                                    card(album, side: side, checked: false)
                                 }
-                                .frame(width: side, alignment: .leading)
+                                .buttonStyle(PressScaleStyle())
                             }
-                            .buttonStyle(PressScaleStyle())
                         }
                     }
                     BottomSpacer()
@@ -61,6 +63,73 @@ struct AlbumsScreen: View {
         .navigationTitle("Álbumes")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(selecting ? "Listo" : "Seleccionar") {
+                    selecting.toggle()
+                    picked = []
+                }
+                .foregroundStyle(.white)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if selecting {
+                HStack(spacing: 10) {
+                    Button {
+                        picked = Set(library.albums.filter { $0.tracks.count == 1 }.map { $0.key })
+                    } label: {
+                        Text("Elegir de 1 canción")
+                            .font(.inter(15, .semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 14).frame(height: 46)
+                            .background(Palette.chip, in: Capsule())
+                    }
+                    .buttonStyle(PressScaleStyle())
+                    Button {
+                        if !picked.isEmpty { confirm = true }
+                    } label: {
+                        Text(picked.isEmpty ? "Quitar álbum" : "Quitar álbum (\(picked.count))")
+                            .font(.inter(15, .semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 16).frame(height: 46)
+                            .background(Color.red.opacity(picked.isEmpty ? 0.35 : 0.85), in: Capsule())
+                    }
+                    .buttonStyle(PressScaleStyle())
+                }
+                .padding(.bottom, 150)
+            }
+        }
+        .confirmationDialog("¿Quitar \(picked.count) álbum(es)?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Quitar álbum", role: .destructive) {
+                library.removeAlbums(keys: picked)
+                picked = []
+                selecting = false
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Las canciones no se borran: solo dejan de tener álbum.")
+        }
+    }
+
+    private func card(_ album: Album, side: CGFloat, checked: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ArtworkView(track: album.tracks.first, size: side, radius: 22)
+                .overlay(alignment: .topTrailing) {
+                    if selecting {
+                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 28))
+                            .foregroundStyle(checked ? Color.white : Color.white.opacity(0.8))
+                            .shadow(radius: 3)
+                            .padding(10)
+                    }
+                }
+                .opacity(selecting && !checked ? 0.75 : 1)
+            Text(album.title)
+                .font(.inter(17, .semibold)).tracking(-0.4)
+                .foregroundStyle(.white).lineLimit(1)
+            Text(album.artist)
+                .font(.inter(15, .medium))
+                .foregroundStyle(Palette.secondaryText).lineLimit(1)
+        }
+        .frame(width: side, alignment: .leading)
     }
 }
 

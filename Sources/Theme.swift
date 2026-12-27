@@ -127,7 +127,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .aurora: return (0.10, 0.68, 0.52)
         case .ocean: return (0.10, 0.66, 0.86)
         case .candy: return (0.95, 0.40, 0.70)
-        case .navidad: return (0.84, 0.10, 0.14)
+        case .navidad: return (0.07, 0.38, 0.30)
         case .lava: return (0.95, 0.58, 0.10)
         case .forest: return (0.45, 0.70, 0.20)
         case .twilight: return (0.25, 0.45, 0.95)
@@ -150,7 +150,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
         case .aurora: return (0.42, 0.20, 0.78)
         case .ocean: return (0.08, 0.20, 0.62)
         case .candy: return (0.45, 0.25, 0.85)
-        case .navidad: return (0.05, 0.42, 0.22)
+        case .navidad: return (0.05, 0.14, 0.32)
         case .lava: return (0.70, 0.08, 0.12)
         case .forest: return (0.05, 0.30, 0.25)
         case .twilight: return (0.50, 0.15, 0.65)
@@ -347,11 +347,11 @@ struct Backdrop: View {
     }
 }
 
-/// Nieve para el tema de Navidad: copos pequeños de distintos tamaños, siempre en las mismas posiciones.
+/// Nieve para el tema de Navidad: copos de seis puntas de distintos tamaños, siempre en las mismas posiciones.
 struct SnowField: View {
     var body: some View {
         Canvas { ctx, size in
-            let cell: CGFloat = 34
+            let cell: CGFloat = 52
             let cols = Int(size.width / cell) + 2
             let rows = Int(size.height / cell) + 2
             func rnd(_ seed: Double, _ k: Double) -> CGFloat {
@@ -360,13 +360,29 @@ struct SnowField: View {
             for r in 0..<rows {
                 for c in 0..<cols {
                     let seed = Double(r * 233 + c * 509 + 5)
-                    if rnd(seed, 51.7) < 0.3 { continue }
+                    if rnd(seed, 51.7) < 0.25 { continue }
                     let x = (CGFloat(c) + rnd(seed, 12.9898)) * cell
                     let y = (CGFloat(r) + rnd(seed, 78.233)) * cell
                     let k = rnd(seed, 39.346)
-                    let radius = 1.1 + 2.6 * k * k
-                    let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-                    ctx.fill(Path(ellipseIn: rect), with: .color(Color.white.opacity(0.35 + 0.45 * Double(k))))
+                    let turn = Double(rnd(seed, 93.989)) * .pi / 3
+                    let radius = 3.5 + 8 * k * k
+                    var path = Path()
+                    for i in 0..<6 {
+                        let ang = Double(i) * .pi / 3 + turn
+                        let dx = CGFloat(cos(ang)), dy = CGFloat(sin(ang))
+                        path.move(to: CGPoint(x: x, y: y))
+                        path.addLine(to: CGPoint(x: x + dx * radius, y: y + dy * radius))
+                        // Dos ramitas en cada punta.
+                        let bx = x + dx * radius * 0.58, by = y + dy * radius * 0.58
+                        for side in [-1.0, 1.0] {
+                            let a2 = ang + side * .pi / 3
+                            path.move(to: CGPoint(x: bx, y: by))
+                            path.addLine(to: CGPoint(x: bx + CGFloat(cos(a2)) * radius * 0.36,
+                                                     y: by + CGFloat(sin(a2)) * radius * 0.36))
+                        }
+                    }
+                    let style = StrokeStyle(lineWidth: max(0.8, radius * 0.13), lineCap: .round)
+                    ctx.stroke(path, with: .color(Color.white.opacity(0.4 + 0.45 * Double(k))), style: style)
                 }
             }
         }
