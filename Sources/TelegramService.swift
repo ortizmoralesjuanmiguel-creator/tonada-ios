@@ -585,7 +585,7 @@ final class TelegramService: ObservableObject {
                 }
                 file = try await client.getFile(fileId: audio.fileId)
                 let total = max(file.size, file.expectedSize)
-                state.update(path: file.local.path, prefix: file.local.downloadedPrefixSize, total: total)
+                state.update(path: file.local.path, prefix: Int(file.local.downloadedPrefixSize), total: Int(total))
                 center.setProgress(track.id, total > 0 ? Double(file.local.downloadedSize) / Double(total) : 0)
                 if file.local.isDownloadingCompleted, !file.local.path.isEmpty { break }
 
