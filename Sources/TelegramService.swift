@@ -555,7 +555,7 @@ final class TelegramService: ObservableObject {
 
         do {
             var file = try await client.getFile(fileId: audio.fileId)
-            let state = center.begin(track.id, total: max(file.size, file.expectedSize), ext: ext, fileId: audio.fileId)
+            let state = center.begin(track.id, total: Int(max(file.size, file.expectedSize)), ext: ext, fileId: audio.fileId)
             center.boost = { [weak self] id in self?.boost(fileId: id) }
             _ = try await client.downloadFile(
                 fileId: audio.fileId, limit: 0, offset: 0, priority: 16, synchronous: false
@@ -567,7 +567,7 @@ final class TelegramService: ObservableObject {
 
             var idle = 0
             var retries = 0
-            var lastSize = -1
+            var lastSize: Int64 = -1
             var lastChange = Date()
             while true {
                 if !library.contains(track.id) {
