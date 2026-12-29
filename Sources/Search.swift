@@ -189,13 +189,7 @@ final class SearchModel: ObservableObject {
             if let existing = library.track(forKey: audio.key) {
                 track = existing
             } else {
-                let url = try await telegram.download(audio)
-                track = try library.importFile(at: url, audio: audio)
-                ToastCenter.show("Se añadió «\(track.title)» a la biblioteca")
-                telegram.discardCache(audio)
-                if let cover = await telegram.downloadCover(audio) {
-                    ArtworkCache.shared.saveCover(from: cover, for: track)
-                }
+                track = telegram.startTrack(audio, library: library)
             }
             saved.insert(item.id)
             if play { player.play(track, in: library.tracks) }

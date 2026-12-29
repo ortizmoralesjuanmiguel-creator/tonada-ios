@@ -514,6 +514,122 @@ final class TelegramService: ObservableObject {
         return URL(fileURLWithPath: file.local.path)
     }
 
+    /// Añade la canción a la biblioteca ya mismo y empieza a descargarla en segundo plano.
+    /// Se puede reproducir mientras se descarga.
+    func startTrack(_ audio: BotAudio, library: LibraryStore) -> Track {
+        if let existing = library.track(forKey: audio.key) { return existing }
+        let track = library.addPlaceholder(audio: audio)
+        if NetworkMonitor.shared.online {
+            ToastCenter.show("Se añadió «\(track.title)» a la biblioteca")
+        } else {
+            ToastCenter.show("«\(track.title)» se descargará cuando vuelva la conexión")
+        }
+        Task {
+            do {
+                try await runDownload(track, audio: audio, library: library)
+            } catch {
+                errorText = TelegramService.describe(error)
+            }
+        }
+        return track
+    }
+
+    /// Igual que `startTrack`, pero espera a que la descarga termine.
+    func fetchTrack(_ audio: BotAudio, library: LibraryStore) async throws -> Track {
+        if let existing = library.track(forKey: audio.key) { return existing }
+        let track = library.addPlaceholder(audio: audio)
+        try await runDownload(track, audio: audio, library: library)
+        return track
+    }
+
+    private func runDownload(_ track: Track, audio: BotAudio, library: LibraryStore) async throws {
+        guard let client else {
+            library.removePlaceholder(track)
+            throw AppError.notReady
+        }
+        let center = DownloadCenter.shared
+        var ext = (audio.fileName as NSString).pathExtension.lowercased()
+        if ext.isEmpty { ext = "mp3" }
+        downloading.insert(audio.fileId)
+        defer { downloading.remove(audio.fileId) }
+
+        do {
+            var file = try await client.getFile(fileId: audio.fileId)
+            let state = center.begin(track.id, total: max(file.size, file.expectedSize), ext: ext, fileId: audio.fileId)
+            center.boost = { [weak self] id in self?.boost(fileId: id) }
+            _ = try await client.downloadFile(
+                fileId: audio.fileId, limit: 0, offset: 0, priority: 16, synchronous: false
+            )
+            // La carátula que Telegram adjunta, para que se vea mientras baja.
+            if let cover = await downloadCover(audio) {
+                ArtworkCache.shared.saveCover(from: cover, for: track)
+            }
+
+            var idle = 0
+            var retries = 0
+            var lastSize = -1
+            var lastChange = Date()
+            while true {
+                if !library.contains(track.id) {
+                    // La quitaron de la biblioteca mientras bajaba: se cancela.
+                    _ = try? await client.cancelDownloadFile(fileId: audio.fileId, onlyIfPending: false)
+                    center.end(track.id)
+                    return
+                }
+                // Sin internet no se cuenta como fallo: se espera y se sigue cuando vuelva.
+                if !NetworkMonitor.shared.online {
+                    idle = 0
+                    lastChange = Date()
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    continue
+                }
+                file = try await client.getFile(fileId: audio.fileId)
+                let total = max(file.size, file.expectedSize)
+                state.update(path: file.local.path, prefix: file.local.downloadedPrefixSize, total: total)
+                center.setProgress(track.id, total > 0 ? Double(file.local.downloadedSize) / Double(total) : 0)
+                if file.local.isDownloadingCompleted, !file.local.path.isEmpty { break }
+
+                if file.local.downloadedSize != lastSize {
+                    lastSize = file.local.downloadedSize
+                    lastChange = Date()
+                }
+                if file.local.isDownloadingActive { idle = 0 } else { idle += 1 }
+
+                // Descarga cortada (parada o sin avanzar 20 s): se reintenta desde donde iba.
+                if idle > 6 || Date().timeIntervalSince(lastChange) > 20 {
+                    retries += 1
+                    if retries > 5 { throw AppError.incompleteDownload }
+                    idle = 0
+                    lastChange = Date()
+                    let priority = center.boosted.contains(track.id) ? 32 : 16
+                    _ = try? await client.downloadFile(
+                        fileId: audio.fileId, limit: 0, offset: 0, priority: priority, synchronous: false
+                    )
+                    try await Task.sleep(nanoseconds: UInt64(retries) * 1_000_000_000)
+                    continue
+                }
+                try await Task.sleep(nanoseconds: 350_000_000)
+            }
+
+            try library.completeDownload(track, from: URL(fileURLWithPath: file.local.path))
+            state.finish(finalPath: track.url.path)
+            center.end(track.id)
+            discardCache(audio)
+            ArtworkCache.shared.refresh(track)
+        } catch {
+            center.end(track.id)
+            library.removePlaceholder(track)
+            throw error
+        }
+    }
+
+    /// Sube la prioridad de un archivo que se está descargando (el máximo es 32).
+    func boost(fileId: Int) {
+        run { client in
+            _ = try await client.downloadFile(fileId: fileId, limit: 0, offset: 0, priority: 32, synchronous: false)
+        }
+    }
+
     /// Descarga la miniatura de la carátula que Telegram adjunta al audio (si existe).
     func downloadCover(_ audio: BotAudio) async -> URL? {
         guard let client, let id = audio.coverFileId else { return nil }

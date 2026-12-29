@@ -26,6 +26,7 @@ struct ShareCard {
     let starts: [Double]     // segundos desde el inicio del trozo (vacío si la letra no tiene tiempos)
     let ends: [Double]
     let duration: Double
+    var style: ShareStyle = ShareStyle.current
 }
 
 final class CancelFlag: @unchecked Sendable {
@@ -47,9 +48,10 @@ enum ShareRenderer {
         UIFont(name: "Inter24pt-Bold", size: size) ?? UIFont.systemFont(ofSize: size, weight: .bold)
     }
 
-    private static func paragraph(_ mode: NSLineBreakMode) -> NSParagraphStyle {
+    private static func paragraph(_ mode: NSLineBreakMode, center: Bool = false) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = mode
+        if center { p.alignment = .center }
         return p
     }
 
@@ -80,7 +82,8 @@ enum ShareRenderer {
     }
 
     /// Fondo difuminado con los colores de la carátula.
-    static func background(cover: UIImage) -> CGImage? {
+    static func background(cover: UIImage, style: ShareStyle = .classic) -> CGImage? {
+        if style == .dark || style == .color, let flat = flatBackground(cover: cover, style: style) { return flat }
         if let smooth = blurredBackground(cover: cover) { return smooth }
         let w = 36, h = 64
         guard let cg = cover.cgImage,
@@ -106,13 +109,31 @@ enum ShareRenderer {
         return img
     }
 
+    /// Fondos lisos: casi negro, o el color más vistoso de la carátula que se apaga hacia negro.
+    private static func flatBackground(cover: UIImage, style: ShareStyle) -> CGImage? {
+        let W = 540, H = 960
+        guard let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo) else { return nil }
+        let top: UIColor
+        if style == .color, let c = cover.coverTint() {
+            top = c
+        } else {
+            top = UIColor(white: 0.16, alpha: 1)
+        }
+        let colors = [top.cgColor, UIColor.black.cgColor] as CFArray
+        guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) else { return nil }
+        // CoreGraphics tiene el origen abajo: el color queda arriba.
+        ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: CGFloat(H)), end: CGPoint(x: 0, y: CGFloat(H) * 0.1), options: [.drawsAfterEndLocation])
+        return ctx.makeImage()
+    }
+
     static func layout(_ card: ShareCard, W: CGFloat) -> Layout {
         let s = W / 720
         let maxW = W - 112 * s
         let areaTop = 330 * s
         let areaH = 700 * s
         var size = 64 * s
-        let para = paragraph(.byWordWrapping)
+        let para = paragraph(.byWordWrapping, center: card.style.centered)
         while true {
             let f = font(size)
             var hs: [CGFloat] = []
@@ -177,7 +198,7 @@ enum ShareRenderer {
                              .foregroundColor: UIColor.white.withAlphaComponent(0.7), .paragraphStyle: tail])
 
         // Letra.
-        let wrap = paragraph(.byWordWrapping)
+        let wrap = paragraph(.byWordWrapping, center: card.style.centered)
         var y = layout.top
         for (i, text) in card.lines.enumerated() {
             if withLines {
@@ -213,7 +234,7 @@ enum ShareRenderer {
     /// Imagen de la tarjeta (con toda la letra encendida).
     static func image(_ card: ShareCard, width: Int) -> UIImage? {
         let w = width, h = width * 16 / 9
-        guard let bg = background(cover: card.cover),
+        guard let bg = background(cover: card.cover, style: card.style),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmapInfo) else { return nil }
         let lay = layout(card, W: CGFloat(w))
@@ -231,7 +252,7 @@ enum ShareRenderer {
     }
 
     /// Una línea de letra ya dibujada (blanco sobre transparente), para reutilizarla en cada fotograma.
-    private static func renderLine(_ text: String, layout: Layout, scale: CGFloat) -> CGImage? {
+    private static func renderLine(_ text: String, layout: Layout, scale: CGFloat, center: Bool = false) -> CGImage? {
         let w = Int(ceil(layout.maxW)), h = Int(ceil(layout.heights.max() ?? 0)) + 4
         _ = scale
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -242,7 +263,7 @@ enum ShareRenderer {
         (text as NSString).draw(
             in: CGRect(x: 0, y: 0, width: layout.maxW, height: CGFloat(h)),
             withAttributes: [.font: layout.font, .foregroundColor: UIColor.white,
-                             .paragraphStyle: paragraph(.byWordWrapping)])
+                             .paragraphStyle: paragraph(.byWordWrapping, center: center)])
         UIGraphicsPopContext()
         return ctx.makeImage()
     }
@@ -255,7 +276,7 @@ enum ShareRenderer {
         let W = CGFloat(w), H = CGFloat(h), s = W / 720
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("JYVEN-silent.mp4")
         try? FileManager.default.removeItem(at: url)
-        guard let bg = background(cover: card.cover),
+        guard let bg = background(cover: card.cover, style: card.style),
               let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
         let lay = layout(card, W: W)
 
@@ -270,7 +291,7 @@ enum ShareRenderer {
         var lineRects: [CGRect] = []
         var y = lay.top
         for (i, text) in card.lines.enumerated() {
-            guard let img = renderLine(text, layout: lay, scale: s) else { return nil }
+            guard let img = renderLine(text, layout: lay, scale: s, center: card.style.centered) else { return nil }
             lineImages.append(img)
             // Posición en coordenadas de CoreGraphics (origen abajo a la izquierda).
             lineRects.append(CGRect(x: 56 * s, y: H - y - CGFloat(img.height),

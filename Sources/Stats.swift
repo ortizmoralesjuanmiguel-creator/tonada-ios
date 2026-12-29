@@ -36,6 +36,7 @@ final class ListenStats: ObservableObject {
 
     func add(_ seconds: Double, track: Track) {
         total += seconds
+        Streak.shared.add(seconds)
         let key = track.id.uuidString
         var e = entries[key] ?? StatEntry(title: track.title, artist: track.artist, seconds: 0)
         e.seconds += seconds
@@ -45,6 +46,7 @@ final class ListenStats: ObservableObject {
     }
 
     func save() {
+        Streak.shared.save()
         unsaved = 0
         revision += 1
         if let data = try? JSONEncoder().encode(Saved(total: total, entries: entries)) {

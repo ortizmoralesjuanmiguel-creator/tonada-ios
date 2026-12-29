@@ -61,13 +61,7 @@ final class ChannelModel: ObservableObject {
         busy.insert(item.id)
         defer { busy.remove(item.id) }
         do {
-            let url = try await telegram.download(item.audio)
-            let track = try library.importFile(at: url, audio: item.audio)
-            ToastCenter.show("Se añadió «\(track.title)» a la biblioteca")
-            telegram.discardCache(item.audio)
-            if let cover = await telegram.downloadCover(item.audio) {
-                ArtworkCache.shared.saveCover(from: cover, for: track)
-            }
+            let track = telegram.startTrack(item.audio, library: library)
             saved.insert(item.id)
             if play { player.play(track, in: library.tracks) }
         } catch {

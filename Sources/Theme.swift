@@ -35,7 +35,7 @@ enum InterWeight {
 
 extension Font {
     static func inter(_ size: CGFloat, _ weight: InterWeight = .regular) -> Font {
-        .custom(weight.fontName, size: size)
+        FontChoice.current.font(size, weight)
     }
 }
 
@@ -534,6 +534,15 @@ final class ArtworkCache: @unchecked Sendable {
         }
     }
 
+    /// Vuelve a buscar la carátula (por ejemplo, cuando acaba de llegar el archivo completo).
+    func refresh(_ track: Track) {
+        for px in [240, 900] { cache.removeObject(forKey: "\(track.id.uuidString)-\(px)" as NSString) }
+        setFailed(track.id.uuidString, false)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .coverUpdated, object: track.id.uuidString)
+        }
+    }
+
     /// Para la herramienta de portadas: 0 = ya tenía, 1 = encontrada en internet, 2 = no se encontró.
     func ensureCover(for track: Track) async -> Int {
         if track.customCover != true, await embedded(for: track, maxPixel: 240) != nil { return 0 }
@@ -666,6 +675,7 @@ struct ArtworkView: View {
             }
         }
         .frame(width: size, height: size)
+        .overlay { DownloadRing(trackID: track?.id, size: size) }
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .task(id: track?.id) {
             guard let track else { image = nil; return }

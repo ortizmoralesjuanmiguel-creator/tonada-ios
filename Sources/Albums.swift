@@ -8,6 +8,37 @@ struct AlbumsScreen: View {
     @State private var selecting = false
     @State private var picked: Set<String> = []
     @State private var confirm = false
+    @EnvironmentObject var themes: ThemeStore
+
+    /// Álbumes agrupados por la primera letra de su nombre (en el mismo orden alfabético de siempre).
+    private func makeSections(_ list: [Album]) -> [(letter: String, albums: [Album])] {
+        var dict: [String: [Album]] = [:]
+        var order: [String] = []
+        for album in list {
+            let s = album.title.trimmingCharacters(in: .whitespacesAndNewlines).folded.uppercased()
+            let l: String = (s.first.map { $0.isLetter ? String($0) : "#" }) ?? "#"
+            if dict[l] == nil { order.append(l) }
+            dict[l, default: []].append(album)
+        }
+        let letters = order.filter { $0 != "#" }.sorted() + (order.contains("#") ? ["#"] : [])
+        return letters.map { ($0, dict[$0] ?? []) }
+    }
+
+    @ViewBuilder
+    private func albumButton(_ album: Album, side: CGFloat, letter: String? = nil) -> some View {
+        if selecting {
+            Button {
+                if picked.contains(album.key) { picked.remove(album.key) }
+                else { picked.insert(album.key) }
+            } label: { card(album, side: side, checked: picked.contains(album.key), letter: letter) }
+                .buttonStyle(PressScaleStyle())
+        } else {
+            NavigationLink(value: LibraryDest.album(album.key)) {
+                card(album, side: side, checked: false, letter: letter)
+            }
+            .buttonStyle(PressScaleStyle())
+        }
+    }
 
     private var shown: [Album] {
         let q = query.trimmingCharacters(in: .whitespaces).folded
@@ -18,8 +49,12 @@ struct AlbumsScreen: View {
 
     var body: some View {
         let side = (UIScreen.main.bounds.width - 48 - 16) / 2
+        let bigSide = UIScreen.main.bounds.width - 48
+        let secs = makeSections(shown)
         ZStack {
             Backdrop()
+            ScrollViewReader { proxy in
+            ZStack(alignment: .trailing) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     FieldBox {
@@ -36,22 +71,23 @@ struct AlbumsScreen: View {
                             .font(.inter(17)).foregroundStyle(Palette.secondaryText)
                             .lineSpacing(4)
                     }
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())],
-                              spacing: 22) {
-                        ForEach(shown) { album in
-                            if selecting {
-                                Button {
-                                    if picked.contains(album.key) { picked.remove(album.key) }
-                                    else { picked.insert(album.key) }
-                                } label: { card(album, side: side, checked: picked.contains(album.key)) }
-                                    .buttonStyle(PressScaleStyle())
-                            } else {
-                                NavigationLink(value: LibraryDest.album(album.key)) {
-                                    card(album, side: side, checked: false)
+                    // El primer álbum de cada letra es grande: sirve de marca al bajar.
+                    ForEach(secs, id: \.letter) { sec in
+                        VStack(alignment: .leading, spacing: 22) {
+                            if let first = sec.albums.first {
+                                albumButton(first, side: bigSide, letter: sec.letter)
+                            }
+                            let rest = Array(sec.albums.dropFirst())
+                            if !rest.isEmpty {
+                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())],
+                                          spacing: 22) {
+                                    ForEach(rest) { album in
+                                        albumButton(album, side: side)
+                                    }
                                 }
-                                .buttonStyle(PressScaleStyle())
                             }
                         }
+                        .id("alb-\(sec.letter)")
                     }
                     BottomSpacer()
                 }
@@ -59,6 +95,15 @@ struct AlbumsScreen: View {
                 .padding(.top, 8)
             }
             .scrollDismissesKeyboard(.interactively)
+            .scrollIndicators(.hidden)
+
+            if !secs.isEmpty {
+                IndexBar(letters: secs.map { $0.letter }, color: themes.theme.bright) { l in
+                    proxy.scrollTo("alb-\(l)", anchor: .top)
+                }
+            }
+            }
+            }
         }
         .navigationTitle("Álbumes")
         .navigationBarTitleDisplayMode(.inline)
@@ -109,9 +154,19 @@ struct AlbumsScreen: View {
         }
     }
 
-    private func card(_ album: Album, side: CGFloat, checked: Bool) -> some View {
+    private func card(_ album: Album, side: CGFloat, checked: Bool, letter: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ArtworkView(track: album.tracks.first, size: side, radius: 22)
+                .overlay(alignment: .topLeading) {
+                    if let letter {
+                        Text(letter)
+                            .font(.inter(26, .bold))
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 46, minHeight: 46)
+                            .background(.black.opacity(0.45), in: Circle())
+                            .padding(12)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if selecting {
                         Image(systemName: checked ? "checkmark.circle.fill" : "circle")

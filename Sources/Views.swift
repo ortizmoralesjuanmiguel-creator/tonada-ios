@@ -5,6 +5,11 @@ import MediaPlayer
 
 // MARK: - Estructura principal
 
+/// Esconde el teclado si está abierto.
+func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
 enum AppTab: Hashable {
     case home, search, library, settings
 }
@@ -13,8 +18,17 @@ struct MainTabs: View {
     @EnvironmentObject var player: PlayerService
     @EnvironmentObject var lyrics: LyricsStore
     @EnvironmentObject var library: LibraryStore
-    @State private var tab: AppTab = .home
+    @State private var tab: AppTab = MainTabs.initialTab()
     @State private var showNowPlaying = false
+
+    /// Tras cambiar la fuente la app se vuelve a dibujar: se queda en Ajustes.
+    static func initialTab() -> AppTab {
+        if UserDefaults.standard.bool(forKey: "reopenSettings") {
+            UserDefaults.standard.set(false, forKey: "reopenSettings")
+            return .settings
+        }
+        return .home
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -41,6 +55,9 @@ struct MainTabs: View {
             .ignoresSafeArea(.keyboard)
         }
         .animation(.easeInOut(duration: 0.22), value: player.current?.id)
+        // Al cambiar de pestaña o abrir el reproductor, el teclado se esconde.
+        .onChange(of: tab) { _ in hideKeyboard() }
+        .onChange(of: showNowPlaying) { _ in hideKeyboard() }
         // La letra se carga en cuanto empieza la canción (y la siguiente se deja lista).
         .task(id: player.current?.id) {
             if let t = player.current { await lyrics.load(for: t) }
@@ -192,16 +209,22 @@ struct HomeView: View {
     let goTo: (AppTab) -> Void
 
     @EnvironmentObject var stats: ListenStats
+    @EnvironmentObject var telegram: TelegramService
     @ObservedObject private var covers = CoverSignatures.shared
     @AppStorage("homeSort") private var sortRaw = HomeSort.recent.rawValue
     @State private var query = ""
 
     private var q: String { query.trimmingCharacters(in: .whitespaces).folded }
 
+    private var greetName: String {
+        let n = telegram.me?.name ?? ""
+        return n.split(separator: " ").first.map(String.init) ?? ""
+    }
+
     private var sort: HomeSort { HomeSort(rawValue: sortRaw) ?? .recent }
 
-    /// Al buscar, siempre va por orden alfabético de canciones, sea cual sea el orden elegido.
-    private var effectiveSort: HomeSort { q.isEmpty ? sort : .title }
+    /// Al buscar se mantiene el orden que tengas elegido.
+    private var effectiveSort: HomeSort { sort }
 
     private func sorted(_ list: [Track]) -> [Track] {
         switch effectiveSort {
@@ -274,6 +297,16 @@ struct HomeView: View {
                         ImportButton()
                     }
                     .padding(.top, 14)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Greeting.text(name: greetName))
+                            .font(.inter(22, .bold)).tracking(-0.6).foregroundStyle(.white)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        Text(Greeting.phrase())
+                            .font(.inter(15, .medium)).foregroundStyle(Palette.secondaryText)
+                            .lineLimit(2)
+                    }
+                    .padding(.top, -14)
 
                     if library.tracks.isEmpty {
                         EmptyHomeCard(goTo: goTo)
@@ -513,6 +546,7 @@ struct TrackRow: View {
     @State private var swiping = false
     @State private var queuedFlash = false
     @State private var longFired = false
+    @AppStorage("eqBars") private var eqBars = true
 
     /// Cuánto hay que deslizar (ya con la zona muerta) para que se active.
     private let armAt: CGFloat = 64
@@ -603,6 +637,15 @@ struct TrackRow: View {
         HStack(spacing: 8) {
             HStack(spacing: compact ? 14 : 16) {
                 ArtworkView(track: track, size: compact ? 46 : 64, radius: compact ? 7 : 14)
+                    .overlay {
+                        if isCurrent && eqBars {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: compact ? 7 : 14, style: .continuous)
+                                    .fill(Color.black.opacity(0.45))
+                                EQBars(playing: player.isPlaying, color: .white, height: compact ? 14 : 20)
+                            }
+                        }
+                    }
                 VStack(alignment: .leading, spacing: compact ? 1 : 6) {
                     Text(track.title)
                         .font(compact ? .inter(17, .regular) : .inter(19, .semibold)).tracking(compact ? -0.3 : -0.5)
@@ -768,8 +811,18 @@ struct RowSwipe: UIViewRepresentable {
             return a.bounds.contains(pt) && pt.x < a.bounds.width - 52 && abs(v.x) > abs(v.y) * 1.8
         }
 
+        /// Solo convive con el desplazamiento de la propia lista; nunca con el gesto de "volver atrás".
         func gestureRecognizer(_ g: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other.view === g.view
+        }
+
+        /// Los gestos de otras pantallas (como deslizar para volver atrás) esperan a que este falle:
+        /// si el dedo empieza dentro de una fila y va hacia un lado, manda el deslizar de la fila.
+        func gestureRecognizer(_ g: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view !== g.view
+        }
     }
 }
 
@@ -1309,6 +1362,8 @@ struct NowPlayingView: View {
     @State private var barActive = false
     @State private var scrubValue: Double = 0
     @State private var tint: Color = Palette.glow
+    @AppStorage("breathe") private var breathe = true
+    @AppStorage("nowTintBg") private var nowTintBg = true
     @State private var mode: PlayerMode = .artwork
     @State private var dragY: CGFloat = 0
     @State private var dragX: CGFloat = 0
@@ -1352,6 +1407,7 @@ struct NowPlayingView: View {
         .onAppear { player.fineTime = true }
         .onDisappear { player.fineTime = false }
         .task(id: player.current?.id) { await updateTint() }
+        .onChange(of: nowTintBg) { _ in Task { await updateTint() } }
         .onReceive(NotificationCenter.default.publisher(for: .coverUpdated)) { _ in
             Task { await updateTint() }
         }
@@ -1411,6 +1467,10 @@ struct NowPlayingView: View {
     /// Color de fondo tomado de la carátula.
     private func updateTint() async {
         guard let t = player.current else { return }
+        if !(UserDefaults.standard.object(forKey: "nowTintBg") as? Bool ?? true) {
+            tint = Color(white: 0.22)
+            return
+        }
         if let img = await ArtworkCache.shared.image(for: t, size: 60), let c = img.coverTint() {
             if player.current?.id == t.id { tint = Color(c) }
         } else if player.current?.id == t.id {
@@ -1432,7 +1492,6 @@ struct NowPlayingView: View {
     private func favoriteAndMenu(_ track: Track, isFavorite: Bool) -> some View {
         HStack(spacing: 22) {
             StarButton(isFavorite: isFavorite) {
-                Haptics.tap()
                 library.toggleFavorite(track)
             }
             TrackMenu(player: player,
@@ -1510,6 +1569,7 @@ struct NowPlayingView: View {
                     .shadow(color: .black.opacity(0.4), radius: 22, y: 10)
                     .scaleEffect(player.isPlaying ? 1 : 0.84)
                     .animation(.spring(response: 0.45, dampingFraction: 0.72), value: player.isPlaying)
+                    .modifier(Breathing(active: breathe && player.isPlaying))
                     .onTapGesture {
                         withAnimation(.easeInOut(duration: 0.3)) { mode = .lyrics }
                     }
@@ -1683,14 +1743,51 @@ struct LyricsPanel: View {
         )
     }
 
+    @AppStorage("karaoke") private var karaoke = true
+
+    @ViewBuilder
+    private func lineText(_ line: LyricLine) -> some View {
+        if karaoke && line.id == currentIndex && !line.text.isEmpty && !LowPower.isOn {
+            TimelineView(.animation(minimumInterval: 0.1, paused: !player.isPlaying)) { ctx in
+                karaokeText(line, now: ctx.date)
+                    .font(.inter(size, .bold)).tracking(-1)
+            }
+        } else {
+            Text(line.text.isEmpty ? "♪" : line.text)
+                .font(.inter(size, .bold)).tracking(-1)
+                .foregroundStyle(line.id == currentIndex ? Color.white : Color.white.opacity(0.33))
+        }
+    }
+
+    /// La línea se ilumina palabra por palabra. Las letras traen el tiempo de cada línea, no de cada
+    /// palabra, así que el reparto se calcula según el largo de las palabras.
+    private func karaokeText(_ line: LyricLine, now: Date) -> Text {
+        let words = line.text.split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return Text(line.text) }
+        let nextTime: Double = lyrics.lines.indices.contains(line.id + 1) ? lyrics.lines[line.id + 1].time : line.time + 4
+        let dur = max(0.6, min(nextTime - line.time, 9)) * 0.85
+        let extra = player.isPlaying ? min(0.6, max(0, now.timeIntervalSince(clock.lastTick))) : 0
+        let elapsed = clock.currentTime + extra - line.time
+        let total = Double(words.reduce(0) { $0 + $1.count + 1 })
+        let reached = min(1, max(0, elapsed / dur)) * total
+        var out = Text("")
+        var acc = 0.0
+        for (i, w) in words.enumerated() {
+            let len = Double(w.count + 1)
+            let f = min(1, max(0, (reached - acc) / len))
+            let piece = w + (i < words.count - 1 ? " " : "")
+            out = out + Text(piece).foregroundColor(Color.white.opacity(0.33 + 0.67 * f))
+            acc += len
+        }
+        return out
+    }
+
     private var synced: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 26) {
                     ForEach(lyrics.lines) { line in
-                        Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.inter(size, .bold)).tracking(-1)
-                            .foregroundStyle(line.id == currentIndex ? Color.white : Color.white.opacity(0.33))
+                        lineText(line)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(line.id)
                             .onTapGesture { player.seek(to: line.time) }
@@ -2074,6 +2171,8 @@ struct SettingsView: View {
                         }
                         .sheet(isPresented: $showTools) { ToolsSheet() }
 
+                        AppearanceCard()
+
                         OptionsCard()
 
                         SettingsCard {
@@ -2089,7 +2188,7 @@ struct SettingsView: View {
                             SettingsRow(icon: "phone.fill", title: "Número de contacto",
                                         subtitle: "55624207")
                             SettingsRow(icon: "info.circle.fill", title: "Versión",
-                                        subtitle: "JYVEN Music 1.1.6")
+                                        subtitle: "JYVEN Music 1.1.7")
                         }
 
                         BottomSpacer()
@@ -2439,10 +2538,13 @@ struct StarButton: View {
     let isFavorite: Bool
     let action: () -> Void
     @State private var pop = false
+    @State private var sparkle = 0
 
     var body: some View {
         Button {
             action()
+            Haptics.tap(isFavorite ? .light : .medium)
+            if !isFavorite { sparkle += 1 }
             withAnimation(.spring(response: 0.18, dampingFraction: 0.5)) { pop = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) { pop = false }
@@ -2453,6 +2555,7 @@ struct StarButton: View {
                 .foregroundStyle(.white)
                 .scaleEffect(pop ? 1.45 : 1)
                 .rotationEffect(.degrees(pop && !isFavorite ? -12 : (pop ? 12 : 0)))
+                .background(SparkleBurst(trigger: sparkle))
         }
         .buttonStyle(PressScaleStyle())
     }
@@ -2479,7 +2582,7 @@ enum HomeSort: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .recent: return "clock"
-        case .title: return "textformat.abc"
+        case .title: return "a.circle"
         case .artist: return "music.mic"
         case .duration: return "timer"
         case .mostPlayed: return "flame"

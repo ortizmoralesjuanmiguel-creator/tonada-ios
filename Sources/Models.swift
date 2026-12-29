@@ -339,6 +339,42 @@ final class LibraryStore: ObservableObject {
         return track
     }
 
+    /// Añade ya a la biblioteca una canción que todavía se está descargando (el archivo llega después).
+    func addPlaceholder(audio: BotAudio) -> Track {
+        var ext = (audio.fileName as NSString).pathExtension.lowercased()
+        if ext.isEmpty { ext = "mp3" }
+        let base = Self.safeName(audio.artist.isEmpty ? audio.title : "\(audio.artist) - \(audio.title)")
+        var name = "\(base).\(ext)"
+        var n = 1
+        while FileManager.default.fileExists(atPath: Storage.musicDir.appendingPathComponent(name).path)
+                || tracks.contains(where: { $0.fileName == name }) {
+            n += 1
+            name = "\(base) \(n).\(ext)"
+        }
+        let track = Track(title: audio.title, artist: audio.artist, fileName: name,
+                          duration: audio.duration, sourceKey: audio.key)
+        tracks.insert(track, at: 0)
+        save()
+        return track
+    }
+
+    /// La descarga terminó: se copia el archivo a su sitio.
+    func completeDownload(_ track: Track, from source: URL) throws {
+        if FileManager.default.fileExists(atPath: track.url.path) {
+            try? FileManager.default.removeItem(at: track.url)
+        }
+        try FileManager.default.copyItem(at: source, to: track.url)
+        save()
+    }
+
+    /// La descarga falló o se canceló: se quita la canción a medias.
+    func removePlaceholder(_ track: Track) {
+        tracks.removeAll { $0.id == track.id }
+        save()
+    }
+
+    func contains(_ id: UUID) -> Bool { tracks.contains { $0.id == id } }
+
     /// Busca una canción ya existente (mismo título, artista y duración parecida).
     func existing(title: String, artist: String, duration: Double) -> Track? {
         tracks.first {

@@ -19,10 +19,12 @@ struct TonadaApp: App {
     @AppStorage("lowPower") private var lowPower = false
     @AppStorage("autoLowPower") private var autoLowPower = true
     @State private var systemLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @AppStorage("fontChoice") private var fontChoice = FontChoice.inter.rawValue
 
     var body: some Scene {
         WindowGroup {
             MainTabs()
+                .id(fontChoice)
                 .environmentObject(telegram)
                 .environmentObject(library)
                 .environmentObject(player)
@@ -36,20 +38,26 @@ struct TonadaApp: App {
                 .environmentObject(selection)
                 .environmentObject(providers)
                 .tint(themes.theme.bright)
+                .overlay(alignment: .top) { OfflineBanner() }
                 .overlay(alignment: .top) { ToastHost() }
                 .onChange(of: scenePhase) { phase in
                     player.setBackground(phase != .active)
                     if phase != .active { stats.save() }
+                    if phase == .active { AutoTheme.apply(themes) }
                 }
                 .preferredColorScheme(.dark)
                 // Modo ahorro de batería: sin animaciones.
                 .transaction { t in
                     if lowPower || (autoLowPower && systemLowPower) { t.animation = nil }
                 }
+                .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+                    AutoTheme.apply(themes)
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
                     systemLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
                 }
                 .task {
+                    AutoTheme.apply(themes)
                     telegram.start()
                     player.libraryProvider = { [library] in library.tracks }
                     player.restore(from: library.tracks)

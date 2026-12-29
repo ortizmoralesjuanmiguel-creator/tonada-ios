@@ -102,13 +102,14 @@ struct ProfileView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 26) {
-            Text("¡Hola de nuevo, \(firstName)!")
+            Text(Greeting.text(name: firstName))
                 .font(.inter(34, .bold)).tracking(-1.2)
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
                 .padding(.top, 62)
             identityCard
+            StreakBadge()
             if telegram.me == nil {
                 Text("Inicia sesión con Telegram en la pestaña Buscar para ver aquí tu nombre y tu foto.")
                     .font(.inter(15)).foregroundStyle(Palette.secondaryText)

@@ -182,7 +182,7 @@ enum EQTap {
             let proc = EQProcessor()
             guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
                   let tap = makeEQTap(proc) else { return }
-            if let url = (item.asset as? AVURLAsset)?.url {
+            if let url = (item.asset as? AVURLAsset)?.url, url.isFileURL {
                 Task { proc.gain = await Loudness.gain(for: url) }
             }
             let params = AVMutableAudioMixInputParameters(track: track)

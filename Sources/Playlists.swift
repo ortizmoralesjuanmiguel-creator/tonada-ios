@@ -231,7 +231,7 @@ struct PlaylistsScreen: View {
                     ForEach(store.playlists) { pl in
                         NavigationLink(value: LibraryDest.playlist(pl.id)) {
                             HStack(spacing: 14) {
-                                PlaylistCover(tracks: store.tracks(in: pl, library: library), size: 58)
+                                PlaylistCover(tracks: store.tracks(in: pl, library: library), size: 58, playlistID: pl.id)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(pl.name)
                                         .font(.inter(19, .semibold)).tracking(-0.5)
@@ -283,6 +283,23 @@ struct PlaylistDetailScreen: View {
     @State private var editing = false
 
     private var playlist: Playlist? { store.playlists.first { $0.id == id } }
+    @State private var showCoverEditor = false
+
+    private func editableCover(_ list: [Track]) -> some View {
+        PlaylistCover(tracks: list, size: 150, radius: 22, playlistID: id)
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: "pencil")
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(Color.black.opacity(0.6), in: Circle())
+                    .padding(8)
+            }
+            .onTapGesture { showCoverEditor = true }
+            .frame(maxWidth: .infinity)
+            .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+            .padding(.top, 4)
+            .sheet(isPresented: $showCoverEditor) { PlaylistCoverEditor(id: id) }
+    }
 
     var body: some View {
         ZStack {
@@ -291,11 +308,11 @@ struct PlaylistDetailScreen: View {
                 let list = store.tracks(in: pl, library: library)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if list.isEmpty {
+                            editableCover(list)
+                        }
                         if !list.isEmpty {
-                            PlaylistCover(tracks: list, size: 150, radius: 22)
-                                .frame(maxWidth: .infinity)
-                                .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
-                                .padding(.top, 4)
+                            editableCover(list)
 
                             HStack(spacing: 10) {
                                 Button {
@@ -554,10 +571,14 @@ struct PlaylistCover: View {
     let tracks: [Track]
     let size: CGFloat
     var radius: CGFloat = 14
+    var playlistID: UUID? = nil
+    @ObservedObject private var covers = PlaylistCovers.shared
 
     var body: some View {
         Group {
-            if tracks.count >= 4 {
+            if let pid = playlistID, covers.hasCustom(pid) {
+                CustomPlaylistCover(id: pid, size: size, radius: radius)
+            } else if tracks.count >= 4 {
                 let h = size / 2
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {

@@ -496,7 +496,14 @@ final class PlayerService: ObservableObject {
         guard let track = current else { return }
         activateSession()
 
-        let item = AVPlayerItem(url: playableURL(for: track))
+        let item: AVPlayerItem
+        if let stream = DownloadCenter.shared.asset(for: track) {
+            DownloadCenter.shared.prioritize(track.id)
+            // Todavía se está descargando: se reproduce lo que ya hay.
+            item = AVPlayerItem(asset: stream)
+        } else {
+            item = AVPlayerItem(url: playableURL(for: track))
+        }
         EQTap.attach(to: item)
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             guard observed.status == .failed else { return }
@@ -720,5 +727,9 @@ final class PlayerService: ObservableObject {
 /// Posición de la canción. Se actualiza varias veces por segundo.
 @MainActor
 final class PlayerClock: ObservableObject {
-    @Published var currentTime: Double = 0
+    @Published var currentTime: Double = 0 {
+        didSet { lastTick = Date() }
+    }
+    /// Momento de la última actualización: sirve para suavizar el karaoke entre un tic y otro.
+    var lastTick = Date()
 }

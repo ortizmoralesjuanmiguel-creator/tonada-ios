@@ -38,9 +38,11 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.tonada
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.1.6"
+        MARKETING_VERSION: "1.1.7"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "IconNavidad IconClaro IconOro IconNeon IconAtardecer IconRelieve"
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         TG_API_ID: "0"
         TG_API_HASH: ""

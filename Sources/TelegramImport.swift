@@ -73,12 +73,7 @@ final class TelegramSongsModel: ObservableObject {
         for s in todo {
             if cancelled { break }
             do {
-                let url = try await telegram.download(s.audio)
-                let track = try library.importFile(at: url, audio: s.audio)
-                telegram.discardCache(s.audio)
-                if let cover = await telegram.downloadCover(s.audio) {
-                    ArtworkCache.shared.saveCover(from: cover, for: track)
-                }
+                _ = try await telegram.fetchTrack(s.audio, library: library)
             } catch {
                 failed += 1
             }

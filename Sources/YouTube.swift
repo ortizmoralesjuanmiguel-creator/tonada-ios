@@ -214,10 +214,21 @@ enum YouTubeService {
             req.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
             let end = offset + chunk - 1
             req.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
-            guard let (data, response) = try? await URLSession.shared.data(for: req),
-                  let http = response as? HTTPURLResponse,
-                  http.statusCode == 200 || http.statusCode == 206,
-                  !data.isEmpty else { throw YTError.download }
+            // Cada trozo se intenta hasta 4 veces; sin internet se espera a que vuelva.
+            var got: (Data, HTTPURLResponse)?
+            for attempt in 0..<4 {
+                while await !NetworkMonitor.shared.online {
+                    if Task.isCancelled { throw YTError.download }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                if let (d, r) = try? await URLSession.shared.data(for: req),
+                   let h = r as? HTTPURLResponse, h.statusCode == 200 || h.statusCode == 206, !d.isEmpty {
+                    got = (d, h)
+                    break
+                }
+                try? await Task.sleep(nanoseconds: UInt64(attempt + 1) * 1_000_000_000)
+            }
+            guard let (data, http) = got else { throw YTError.download }
             try? handle.write(contentsOf: data)
             offset += data.count
 
@@ -511,8 +522,10 @@ struct YouTubeSearchView: View {
             }
             .padding(.top, 20)
         } else if model.failed {
-            HintCard(title: "No pude buscar",
-                     text: "No hubo respuesta de YouTube. Revisa tu conexión e inténtalo otra vez.")
+            HintCard(title: NetworkMonitor.shared.online ? "No pude buscar" : "Sin conexión",
+                     text: NetworkMonitor.shared.online
+                        ? "No hubo respuesta de YouTube. Inténtalo otra vez en un momento."
+                        : "Conéctate a internet para buscar. Tu música guardada sigue disponible.")
         } else if model.results.isEmpty {
             if model.searched {
                 Text("No encontré canciones de menos de 15 minutos.")
