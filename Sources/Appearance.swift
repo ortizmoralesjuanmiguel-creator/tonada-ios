@@ -360,7 +360,7 @@ struct AppearanceCard: View {
                 Text(sub).font(.inter(15)).foregroundStyle(Palette.secondaryText)
             }
         }
-        .tint(themes.theme.bright)
+        .toggleStyle(JSwitchStyle())
         .padding(.vertical, 6)
     }
 
@@ -763,5 +763,85 @@ struct PlaylistCoverEditor: View {
         .onAppear {
             if let st = covers.style(id) { color = st.color; icon = st.icon }
         }
+    }
+}
+
+// MARK: - Interruptor visible sobre fondo negro
+
+struct JSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 14) {
+            configuration.label
+            Spacer(minLength: 8)
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(configuration.isOn ? Color(red: 0.19, green: 0.78, blue: 0.35) : Color(white: 0.30))
+                    .frame(width: 54, height: 32)
+                    .overlay(Capsule().stroke(Color.white.opacity(configuration.isOn ? 0 : 0.35), lineWidth: 1.5))
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 26, height: 26)
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .padding(3)
+            }
+            .animation(.spring(response: 0.28, dampingFraction: 0.8), value: configuration.isOn)
+            .onTapGesture { configuration.isOn.toggle() }
+        }
+    }
+}
+
+// MARK: - Dónde se ve la estrella de favoritas
+
+struct StarPlacePicker: View {
+    @AppStorage("starPlace") private var place = "artist"
+
+    private let options: [(key: String, title: String)] = [
+        ("artist", "Junto al artista"), ("cover", "Sobre la carátula"), ("right", "A la derecha")
+    ]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(options, id: \.key) { o in
+                Button {
+                    Haptics.tap(.light)
+                    place = o.key
+                } label: {
+                    VStack(spacing: 8) {
+                        preview(o.key)
+                        Text(o.title)
+                            .font(.inter(12, .semibold)).foregroundStyle(.white)
+                            .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 92)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.white, lineWidth: place == o.key ? 2.5 : 0))
+                }
+                .buttonStyle(PressScaleStyle())
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    /// Dibujo pequeño de una fila para ver dónde queda la estrella.
+    private func preview(_ key: String) -> some View {
+        HStack(spacing: 5) {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.35)).frame(width: 18, height: 18)
+                if key == "cover" {
+                    Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow).offset(x: -3, y: -3)
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.7)).frame(width: 22, height: 3)
+                HStack(spacing: 2) {
+                    if key == "artist" { Image(systemName: "star.fill").font(.system(size: 6)).foregroundStyle(.yellow) }
+                    RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.35)).frame(width: 14, height: 3)
+                }
+            }
+            if key == "right" { Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
+            Image(systemName: "ellipsis").font(.system(size: 7)).foregroundStyle(.white.opacity(0.6))
+        }
+        .frame(height: 30)
     }
 }

@@ -135,7 +135,7 @@ struct OptionsCard: View {
                             .font(.inter(15)).foregroundStyle(Palette.secondaryText)
                     }
                 }
-                .tint(themes.theme.bright)
+                .toggleStyle(JSwitchStyle())
                 .padding(.bottom, 10)
 
                 Toggle(isOn: $autoLowPower) {
@@ -146,7 +146,7 @@ struct OptionsCard: View {
                             .font(.inter(15)).foregroundStyle(Palette.secondaryText)
                     }
                 }
-                .tint(themes.theme.bright)
+                .toggleStyle(JSwitchStyle())
                 .padding(.bottom, 10)
 
                 Toggle(isOn: $normalize) {
@@ -157,7 +157,7 @@ struct OptionsCard: View {
                             .font(.inter(15)).foregroundStyle(Palette.secondaryText)
                     }
                 }
-                .tint(themes.theme.bright)
+                .toggleStyle(JSwitchStyle())
                 .onChange(of: normalize) { Loudness.isOn = $0 }
 
                 Toggle(isOn: $haptics) {
@@ -168,7 +168,7 @@ struct OptionsCard: View {
                             .font(.inter(15)).foregroundStyle(Palette.secondaryText)
                     }
                 }
-                .tint(themes.theme.bright)
+                .toggleStyle(JSwitchStyle())
                 .onChange(of: haptics) { Haptics.isOn = $0 }
                 .padding(.top, 10)
             }

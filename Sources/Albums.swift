@@ -87,7 +87,6 @@ struct AlbumsScreen: View {
                                 }
                             }
                         }
-                        .id("alb-\(sec.letter)")
                     }
                     BottomSpacer()
                 }
@@ -99,7 +98,7 @@ struct AlbumsScreen: View {
 
             if !secs.isEmpty {
                 IndexBar(letters: secs.map { $0.letter }, color: themes.theme.bright) { l in
-                    proxy.scrollTo("alb-\(l)", anchor: .top)
+                    withAnimation(.none) { proxy.scrollTo(l, anchor: .top) }
                 }
             }
             }

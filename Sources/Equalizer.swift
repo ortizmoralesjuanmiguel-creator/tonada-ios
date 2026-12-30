@@ -289,7 +289,7 @@ struct EqualizerView: View {
                     Spacer()
                     Toggle("", isOn: $eq.enabled)
                         .labelsHidden()
-                        .tint(themes.theme.bright)
+                        .toggleStyle(JSwitchStyle())
                     RoundIconButton(systemName: "xmark", size: 44) { dismiss() }
                 }
                 .padding(.top, 20)

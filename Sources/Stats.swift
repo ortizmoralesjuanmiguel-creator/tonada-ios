@@ -13,12 +13,32 @@ final class ListenStats: ObservableObject {
     /// Cambia cada pocos segundos para que las pantallas se refresquen sin hacerlo en cada tic.
     @Published private(set) var revision = 0
     private(set) var total: Double = 0
+    /// Tiempo escuchado en el mes actual. Al cambiar de mes vuelve a 0.
+    private(set) var monthTotal: Double = 0
+    private var monthKey = ListenStats.currentMonthKey()
     private(set) var entries: [String: StatEntry] = [:]
     private var unsaved: Double = 0
 
     private struct Saved: Codable {
         var total: Double
         var entries: [String: StatEntry]
+        var monthKey: String?
+        var monthTotal: Double?
+    }
+
+    static func currentMonthKey() -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: Date())
+        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    /// Si ya cambió el mes, el contador mensual empieza otra vez en 0.
+    func rollMonthIfNeeded() {
+        let now = Self.currentMonthKey()
+        if monthKey != now {
+            monthKey = now
+            monthTotal = 0
+            revision += 1
+        }
     }
 
     private static let file = Storage.docs.appendingPathComponent("stats.json")
@@ -28,6 +48,7 @@ final class ListenStats: ObservableObject {
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             total = saved.total
             entries = saved.entries
+            if saved.monthKey == monthKey { monthTotal = saved.monthTotal ?? 0 }
         }
     }
 
@@ -35,7 +56,9 @@ final class ListenStats: ObservableObject {
     func seconds(for id: UUID) -> Double { entries[id.uuidString]?.seconds ?? 0 }
 
     func add(_ seconds: Double, track: Track) {
+        rollMonthIfNeeded()
         total += seconds
+        monthTotal += seconds
         Streak.shared.add(seconds)
         let key = track.id.uuidString
         var e = entries[key] ?? StatEntry(title: track.title, artist: track.artist, seconds: 0)
@@ -49,7 +72,7 @@ final class ListenStats: ObservableObject {
         Streak.shared.save()
         unsaved = 0
         revision += 1
-        if let data = try? JSONEncoder().encode(Saved(total: total, entries: entries)) {
+        if let data = try? JSONEncoder().encode(Saved(total: total, entries: entries, monthKey: monthKey, monthTotal: monthTotal)) {
             try? data.write(to: Self.file, options: .atomic)
         }
     }
@@ -112,8 +135,14 @@ struct StatsScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     SettingsCard {
-                        Text("Tiempo total")
+                        Text("Este mes")
                             .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                        Text(formatListen(stats.monthTotal))
+                            .font(.inter(40, .bold)).tracking(-1.5)
+                            .foregroundStyle(.white)
+                        Text("Desde siempre")
+                            .font(.inter(15)).foregroundStyle(Palette.secondaryText)
+                            .padding(.top, 10)
                         Text(formatListen(stats.total))
                             .font(.inter(40, .bold)).tracking(-1.5)
                             .foregroundStyle(.white)

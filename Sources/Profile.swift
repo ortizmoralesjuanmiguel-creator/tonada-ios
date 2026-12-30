@@ -84,20 +84,18 @@ struct ProfileView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .onAppear(perform: replay)
+        .onChange(of: stats.revision) { _ in replay() }
         .onChange(of: active) { isOn in
             if isOn { replay() }
         }
     }
 
     private func replay() {
+        // Sin animación de conteo: el tiempo aparece ya con su valor real (antes subía desde 0).
+        stats.rollMonthIfNeeded()
         var t = Transaction()
         t.disablesAnimations = true
-        withTransaction(t) { shown = 0 }
-        let target = stats.total / 60
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            withAnimation(.easeOut(duration: 1.6)) { shown = target }
-        }
+        withTransaction(t) { shown = stats.monthTotal / 60 }
     }
 
     private var header: some View {
@@ -222,8 +220,9 @@ struct ProfileView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .center, spacing: 10) {
                 CountingTime(minutes: shown)
+                    .frame(height: 72)
                 Spacer(minLength: 0)
-                Text("Tiempo total\nde escucha")
+                Text("Escuchado\neste mes")
                     .font(.system(size: 15, design: .monospaced))
                     .multilineTextAlignment(.trailing)
                     .foregroundStyle(Palette.secondaryText)

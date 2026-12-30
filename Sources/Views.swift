@@ -547,6 +547,7 @@ struct TrackRow: View {
     @State private var queuedFlash = false
     @State private var longFired = false
     @AppStorage("eqBars") private var eqBars = true
+    @AppStorage("starPlace") private var starPlace = "artist"
 
     /// Cuánto hay que deslizar (ya con la zona muerta) para que se active.
     private let armAt: CGFloat = 64
@@ -637,6 +638,16 @@ struct TrackRow: View {
         HStack(spacing: 8) {
             HStack(spacing: compact ? 14 : 16) {
                 ArtworkView(track: track, size: compact ? 46 : 64, radius: compact ? 7 : 14)
+                    .overlay(alignment: .topLeading) {
+                        if track.isFavorite && starPlace == "cover" {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: compact ? 9 : 11, weight: .bold))
+                                .foregroundStyle(themes.starFill)
+                                .padding(compact ? 3 : 4)
+                                .background(Color.black.opacity(0.62), in: Circle())
+                                .offset(x: compact ? -4 : -5, y: compact ? -4 : -5)
+                        }
+                    }
                     .overlay {
                         if isCurrent && eqBars {
                             ZStack {
@@ -652,7 +663,7 @@ struct TrackRow: View {
                         .foregroundStyle(isCurrent ? themes.theme.accent : AnyShapeStyle(Color.white))
                         .lineLimit(1)
                     HStack(spacing: 6) {
-                        if track.isFavorite {
+                        if track.isFavorite && starPlace == "artist" {
                             Image(systemName: "star.fill")
                                 .font(.system(size: 12))
                                 .foregroundStyle(themes.starFill)
@@ -676,6 +687,12 @@ struct TrackRow: View {
                 } else {
                     player.play(track, in: list)
                 }
+            }
+
+            if track.isFavorite && starPlace == "right" && !selection.active {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(themes.starFill)
             }
 
             if selection.active {
@@ -1703,6 +1720,7 @@ struct LyricsPanel: View {
     @AppStorage("lyricsSize") private var size = 32.0
     @EnvironmentObject var player: PlayerService
     @EnvironmentObject var clock: PlayerClock
+    @EnvironmentObject var themes: ThemeStore
     @ObservedObject var lyrics: LyricsStore
 
     private var currentIndex: Int? {
@@ -1750,12 +1768,18 @@ struct LyricsPanel: View {
         if karaoke && line.id == currentIndex && !line.text.isEmpty && !LowPower.isOn {
             TimelineView(.animation(minimumInterval: 0.1, paused: !player.isPlaying)) { ctx in
                 karaokeText(line, now: ctx.date)
-                    .font(.inter(size, .bold)).tracking(-1)
+                    .font(.inter(size, .extrabold)).tracking(-1)
+                    .shadow(color: Color.white.opacity(0.55), radius: 9)
+                    .shadow(color: themes.theme.bright.opacity(0.65), radius: 20)
+                    .scaleEffect(1.035, anchor: .leading)
             }
+            .transition(.opacity)
         } else {
+            let dist = currentIndex.map { abs(line.id - $0) } ?? 0
             Text(line.text.isEmpty ? "♪" : line.text)
                 .font(.inter(size, .bold)).tracking(-1)
-                .foregroundStyle(line.id == currentIndex ? Color.white : Color.white.opacity(0.33))
+                .foregroundStyle(line.id == currentIndex ? Color.white : Color.white.opacity(karaoke ? 0.3 : 0.33))
+                .blur(radius: karaoke && line.id != currentIndex ? min(1.6, Double(dist) * 0.5) : 0)
         }
     }
 
@@ -1776,7 +1800,8 @@ struct LyricsPanel: View {
             let len = Double(w.count + 1)
             let f = min(1, max(0, (reached - acc) / len))
             let piece = w + (i < words.count - 1 ? " " : "")
-            out = out + Text(piece).foregroundColor(Color.white.opacity(0.33 + 0.67 * f))
+            // Lo que ya cantó: blanco puro. Lo que viene: tenue. La palabra en curso se va encendiendo.
+            out = out + Text(piece).foregroundColor(Color.white.opacity(0.38 + 0.62 * f))
             acc += len
         }
         return out
@@ -2142,6 +2167,12 @@ struct SettingsView: View {
                                 }
                             }
                             .padding(.top, 4)
+
+                            Text("Dónde se ve la estrella")
+                                .font(.inter(18, .bold)).tracking(-0.4)
+                                .foregroundStyle(.white)
+                                .padding(.top, 16)
+                            StarPlacePicker()
                         }
 
                         SettingsCard {
